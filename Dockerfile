@@ -5,7 +5,7 @@
 # ============================================================
 
 # ---- Stage 1: Builder ----
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
@@ -31,6 +31,8 @@ COPY tsconfig.json vite.config.ts index.html ./
 COPY src/ src/
 COPY public/ public/
 COPY scripts/ scripts/
+# src/ imports shared code from the Edge Functions
+COPY supabase/functions/_shared/ supabase/functions/_shared/
 
 # Build the app (vite build + sitemap + feed)
 RUN npm run build

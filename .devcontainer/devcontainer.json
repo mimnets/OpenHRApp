@@ -3,9 +3,9 @@
 
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
 
-  // Latest Node 22, the same major version as .nvmrc. @vitejs/plugin-react needs 22.12+.
+  // Keep the same Node major version here, in .nvmrc and in the Dockerfile.
   "features": {
-    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" }
   },
 
   // Stop the container when the VS Code window is closed or disconnected.

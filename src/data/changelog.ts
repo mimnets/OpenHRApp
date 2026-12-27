@@ -20,6 +20,8 @@ export const changelog: ChangelogRelease[] = [
     entries: [
       { type: 'improvement', description: 'Added a VS Code dev container so developers get the right Node version and packages without manual setup. The container stops when the VS Code window is closed.' },
       { type: 'improvement', description: 'Updated the Node version in .nvmrc from 22.11.0 to 22.24.0, because the React build plugin needs 22.12 or newer.' },
+      { type: 'improvement', description: 'Moved the dev container, .nvmrc and the production Docker build to Node 24, the current long-term support version the project was tested on.' },
+      { type: 'fix', description: 'Fixed the production Docker image, which failed to build because shared Edge Function code used by the app was not copied into it.' },
     ],
   },
   {
