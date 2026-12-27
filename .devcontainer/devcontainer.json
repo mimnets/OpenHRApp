@@ -3,7 +3,7 @@
 
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
 
-  // Latest Node 22. The 22.11.0 in .nvmrc is too old for @vitejs/plugin-react (needs 22.12+).
+  // Latest Node 22, the same major version as .nvmrc. @vitejs/plugin-react needs 22.12+.
   "features": {
     "ghcr.io/devcontainers/features/node:1": { "version": "22" }
   },

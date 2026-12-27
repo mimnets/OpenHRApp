@@ -19,6 +19,7 @@ export const changelog: ChangelogRelease[] = [
     title: 'Dev container for developers',
     entries: [
       { type: 'improvement', description: 'Added a VS Code dev container so developers get the right Node version and packages without manual setup. The container stops when the VS Code window is closed.' },
+      { type: 'improvement', description: 'Updated the Node version in .nvmrc from 22.11.0 to 22.24.0, because the React build plugin needs 22.12 or newer.' },
     ],
   },
   {
