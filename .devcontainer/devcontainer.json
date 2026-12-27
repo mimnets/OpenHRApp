@@ -1,0 +1,41 @@
+{
+  "name": "openhrapp",
+
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+
+  // Latest Node 22. The 22.11.0 in .nvmrc is too old for @vitejs/plugin-react (needs 22.12+).
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+
+  // Stop the container when the VS Code window is closed or disconnected.
+  // Do not add a --restart policy below: Docker could then start it again after a reboot.
+  "shutdownAction": "stopContainer",
+
+  "runArgs": ["--name", "openhrapp-dev"],
+
+  "containerEnv": {
+    "TZ": "Asia/Dhaka"
+  },
+
+  // Vite dev server port (vite.config.ts)
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "OpenHR", "onAutoForward": "openBrowser" }
+  },
+
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y tmux && git config --global --add safe.directory ${containerWorkspaceFolder} && npm ci",
+
+  // No format on save: the repo has no Prettier config, so saving would reformat whole files.
+  "customizations": {
+    "vscode": {
+      "extensions": ["eamodio.gitlens", "bradlc.vscode-tailwindcss"],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "files.eol": "\n"
+      }
+    }
+  },
+
+  "remoteUser": "vscode"
+}

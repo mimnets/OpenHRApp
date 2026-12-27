@@ -15,6 +15,13 @@ export interface ChangelogRelease {
 
 export const changelog: ChangelogRelease[] = [
   {
+    date: '2026-12-27',
+    title: 'Dev container for developers',
+    entries: [
+      { type: 'improvement', description: 'Added a VS Code dev container so developers get the right Node version and packages without manual setup. The container stops when the VS Code window is closed.' },
+    ],
+  },
+  {
     date: '2026-11-21',
     title: 'Handoff notes for leave approvals, check-in without location and backups',
     entries: [
