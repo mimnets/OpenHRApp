@@ -7,6 +7,7 @@
 //   {{reset_link}}  — Supabase-generated password recovery link (unique per user)
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { cleanName, escapeHtml } from '../_shared/emailSafety.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,10 +32,17 @@ function jsonResponse(status: number, body: unknown) {
   });
 }
 
-function personalise(template: string, name: string, resetLink: string): string {
-  return template
-    .replace(/\{\{name\}\}|%7B%7Bname%7D%7D/gi, name || 'User')
-    .replace(/\{\{reset_link\}\}|%7B%7Breset_link%7D%7D/gi, resetLink || '#');
+const PLACEHOLDER = /(?:\{\{|%7B%7B)(name|reset_link)(?:\}\}|%7D%7D)/gi;
+
+/**
+ * One pass over the template, so a name that itself contains {{reset_link}} is never expanded.
+ * Values are escaped for a body and left plain for a subject.
+ */
+function personalise(template: string, name: string, resetLink: string, html: boolean): string {
+  return template.replace(PLACEHOLDER, (_m, key: string) => {
+    const value = key.toLowerCase() === 'name' ? (name || 'User') : (resetLink || '#');
+    return html ? escapeHtml(value) : value;
+  });
 }
 
 Deno.serve(async (req: Request) => {
@@ -75,10 +83,11 @@ Deno.serve(async (req: Request) => {
   if (!subject) return jsonResponse(400, { success: false, message: 'subject is required' });
   if (!htmlContent) return jsonResponse(400, { success: false, message: 'htmlContent is required' });
 
-  const needsResetLink = htmlContent.includes('{{reset_link}}') || subject.includes('{{reset_link}}');
+  const needsResetLink = /(?:\{\{|%7B%7B)reset_link(?:\}\}|%7D%7D)/i.test(htmlContent + subject);
 
   // Resolve profiles matching the filter — fetch name too for personalisation
-  let profileQuery = adminClient.from('profiles').select('id, organization_id, role, name').neq('role', 'SUPER_ADMIN');
+  let profileQuery = adminClient.from('profiles').select('id, organization_id, role, name')
+    .neq('role', 'SUPER_ADMIN').neq('status', 'INACTIVE');
 
   if (filter.kind === 'ALL_ADMINS') {
     profileQuery = profileQuery.in('role', ['ADMIN', 'HR']);
@@ -163,9 +172,9 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      const name = (profile.name || '').split(' ')[0] || 'User';
-      const personalisedHtml = personalise(htmlContent, name, resetLink);
-      const personalisedSubject = personalise(subject, name, resetLink);
+      const name = cleanName(profile.name).split(' ')[0] || 'User';
+      const personalisedHtml = personalise(htmlContent, name, resetLink, true);
+      const personalisedSubject = personalise(subject, name, resetLink, false);
       toSend.push({ profile, email, html: personalisedHtml, subj: personalisedSubject });
     }
 
@@ -191,13 +200,14 @@ Deno.serve(async (req: Request) => {
         batchError = e instanceof Error ? e.message : String(e);
       }
 
-      for (const { profile, email, html } of toSend) {
+      // Store the template, never the personalised text: that contains a live reset link.
+      for (const { profile, email } of toSend) {
         if (batchError) {
           failed++;
           queueRows.push({
             organization_id: profile.organization_id || null,
             type, status: 'FAILED', recipient_email: email,
-            subject, message: html,
+            subject, message: htmlContent,
             error_message: batchError, sent_at: null,
           });
         } else {
@@ -205,7 +215,7 @@ Deno.serve(async (req: Request) => {
           queueRows.push({
             organization_id: profile.organization_id || null,
             type, status: 'SENT', recipient_email: email,
-            subject, message: html,
+            subject, message: htmlContent,
             error_message: null, sent_at: now,
           });
         }

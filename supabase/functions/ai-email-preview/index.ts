@@ -9,6 +9,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { generate, availableProviders, LlmProvider } from '../_shared/llm.ts';
 import { renderEmail, styleInlineContent } from '../_shared/emailLayout.ts';
+import { cleanName, fillTemplate, sanitizeModelHtml } from '../_shared/emailSafety.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -23,11 +24,6 @@ function json(status: number, body: unknown) {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-}
-
-/** Very small mustache: {{name}} only. Anything unknown becomes an empty string. */
-function render(tpl: string, vars: Record<string, string>): string {
-  return tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => vars[k] ?? '');
 }
 
 const SYSTEM_PROMPT = [
@@ -95,8 +91,8 @@ Deno.serve(async (req: Request) => {
       : { data: null };
 
     const vars: Record<string, string> = {
-      org_name:   sampleOrg?.name ?? 'Acme Ltd',
-      admin_name: sampleAdmin?.name ?? callerProfile.name ?? 'there',
+      org_name:   cleanName(sampleOrg?.name, 'Acme Ltd'),
+      admin_name: cleanName(sampleAdmin?.name ?? callerProfile.name, 'there'),
       app_url:    APP_URL,
       trial_end:  sampleOrg?.trial_end_date
         ? new Date(sampleOrg.trial_end_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -104,8 +100,8 @@ Deno.serve(async (req: Request) => {
     };
 
     // Deterministic fallback. Also what actually ships if generation fails.
-    let subject = render(tpl.subject_template, vars);
-    let html    = render(tpl.body_template, vars);
+    let subject = fillTemplate(tpl.subject_template, vars, { html: false });
+    let html    = fillTemplate(tpl.body_template, vars, { html: true });
     let aiUsed  = false;
     let aiError: string | null = null;
 
@@ -137,8 +133,8 @@ Deno.serve(async (req: Request) => {
           const cleaned = result.text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
           const parsed = JSON.parse(cleaned);
           if (typeof parsed.subject === 'string' && typeof parsed.body_html === 'string') {
-            subject = parsed.subject.trim();
-            html = parsed.body_html.trim();
+            subject = cleanName(parsed.subject, subject, 150);
+            html = sanitizeModelHtml(parsed.body_html, APP_URL).trim();
             aiUsed = true;
           } else {
             aiError = 'Model returned JSON without subject/body_html — using the plain version.';

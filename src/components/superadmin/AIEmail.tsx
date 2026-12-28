@@ -12,6 +12,7 @@ import BulkEmailManager from './BulkEmailManager';
 import ModelPicker from './ModelPicker';
 import EmailComposer from './EmailComposer';
 import { useToast } from '../../context/ToastContext';
+import { sanitizeHtml } from '../../utils/sanitize';
 
 type Tab = 'templates' | 'ask' | 'history' | 'suppressions' | 'bulk';
 
@@ -569,13 +570,14 @@ const AIEmail: React.FC = () => {
                       // the document that gets sent.
                       <iframe
                         title="Email preview"
+                        sandbox=""
                         srcDoc={preview.framedHtml}
                         className="w-full h-[32rem] border-0 bg-white"
                       />
                     ) : (
                       <div
                         className="p-4 text-sm text-slate-700 max-w-none [&_a]:text-primary [&_p]:mb-2"
-                        dangerouslySetInnerHTML={{ __html: preview.html }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(preview.html) }}
                       />
                     )}
                   </div>

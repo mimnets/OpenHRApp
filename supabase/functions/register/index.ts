@@ -280,6 +280,12 @@ function getHolidays(code: string): Array<{ id: string; date: string; name: stri
 }
 
 // ── Email helper ─────────────────────────────────────────────────────────────
+// Names come from a public form. Inlined for the same reason as the Turnstile check above.
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 async function sendSuperAdminRegistrationEmail(
   superAdmins: Array<{ id: string; email: string | null }>,
   orgName: string,
@@ -312,10 +318,10 @@ async function sendSuperAdminRegistrationEmail(
     <h2>New Organization Registration</h2>
     <p>A new organization has registered on OpenHRApp:</p>
     <table style="border-collapse:collapse;width:100%;max-width:500px">
-      <tr><td style="padding:6px 12px;font-weight:bold">Organization</td><td>${orgName}</td></tr>
-      <tr><td style="padding:6px 12px;font-weight:bold">Admin</td><td>${adminName}</td></tr>
-      <tr><td style="padding:6px 12px;font-weight:bold">Email</td><td>${email}</td></tr>
-      <tr><td style="padding:6px 12px;font-weight:bold">Country</td><td>${country}</td></tr>
+      <tr><td style="padding:6px 12px;font-weight:bold">Organization</td><td>${escapeHtml(orgName)}</td></tr>
+      <tr><td style="padding:6px 12px;font-weight:bold">Admin</td><td>${escapeHtml(adminName)}</td></tr>
+      <tr><td style="padding:6px 12px;font-weight:bold">Email</td><td>${escapeHtml(email)}</td></tr>
+      <tr><td style="padding:6px 12px;font-weight:bold">Country</td><td>${escapeHtml(country)}</td></tr>
       <tr><td style="padding:6px 12px;font-weight:bold">Trial Ends</td><td>${trialDateStr}</td></tr>
     </table>
     <p style="margin-top:16px">

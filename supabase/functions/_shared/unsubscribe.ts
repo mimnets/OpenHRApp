@@ -11,12 +11,14 @@
 const enc = new TextEncoder();
 
 function b64urlEncode(s: string): string {
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  // Through UTF-8 bytes: btoa alone throws on characters above U+00FF.
+  return btoa(String.fromCharCode(...enc.encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 function b64urlDecode(s: string): string {
   const pad = s.replace(/-/g, '+').replace(/_/g, '/');
-  return atob(pad + '='.repeat((4 - (pad.length % 4)) % 4));
+  const raw = atob(pad + '='.repeat((4 - (pad.length % 4)) % 4));
+  return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)));
 }
 
 async function hmacHex(message: string, secret: string): Promise<string> {

@@ -47,7 +47,7 @@ async function notifySuperAdminsAboutRequest(
     });
 
     // Also send email to super admins (non-blocking)
-    sendEmailToSuperAdmins(orgName, typeLabel, orgId);
+    sendEmailToSuperAdmins();
   } catch (e: any) {
     console.error('[UpgradeService] Failed to notify super admins:', e?.message || e);
   }
@@ -91,59 +91,26 @@ async function notifyOrgAdminsAboutDecision(
     );
 
     // Also send email to org admins (non-blocking)
-    sendEmailToOrgAdmins(orgId, typeLabel, action);
+    sendEmailToOrgAdmins(orgId);
   } catch (e: any) {
     console.error('[UpgradeService] Failed to notify org admins:', e?.message || e);
   }
 }
 
 // ── Email dispatch helpers (call the notify-admins-email edge function) ────────
+// The function writes the message itself, from the stored request. Only the audience is sent.
 
-async function sendEmailToSuperAdmins(
-  orgName: string,
-  typeLabel: string,
-  _orgId: string,
-): Promise<void> {
+async function sendEmailToSuperAdmins(): Promise<void> {
   try {
-    const subject = `New ${typeLabel} request from ${orgName}`;
-    const html = `
-      <h2>New ${typeLabel} Request</h2>
-      <p><strong>${orgName}</strong> has submitted a ${typeLabel.toLowerCase()} request.</p>
-      <p style="margin-top:16px">
-        <a href="https://app.openhr.app" style="color:#4f46e5">Open Super Admin Dashboard</a>
-      </p>
-    `;
-    await supabase.functions.invoke('notify-admins-email', {
-      body: { target: 'SUPER_ADMINS', subject, html },
-    });
+    await supabase.functions.invoke('notify-admins-email', { body: { target: 'SUPER_ADMINS' } });
   } catch (e: any) {
     console.error('[UpgradeService] Email to super admins failed:', e?.message || e);
   }
 }
 
-async function sendEmailToOrgAdmins(
-  orgId: string,
-  typeLabel: string,
-  action: 'APPROVED' | 'REJECTED',
-): Promise<void> {
+async function sendEmailToOrgAdmins(orgId: string): Promise<void> {
   try {
-    const subject = action === 'APPROVED'
-      ? `${typeLabel} request approved`
-      : `${typeLabel} request rejected`;
-    const html = action === 'APPROVED'
-      ? `
-        <h2>${typeLabel} Request Approved</h2>
-        <p>Your ${typeLabel.toLowerCase()} request has been <strong>approved</strong>.</p>
-        <p>Your organization's subscription status has been updated accordingly.</p>
-      `
-      : `
-        <h2>${typeLabel} Request Rejected</h2>
-        <p>Your ${typeLabel.toLowerCase()} request has been <strong>rejected</strong>.</p>
-        <p>Please contact support if you have any questions.</p>
-      `;
-    await supabase.functions.invoke('notify-admins-email', {
-      body: { target: 'ORG_ADMINS', orgId, subject, html },
-    });
+    await supabase.functions.invoke('notify-admins-email', { body: { target: 'ORG_ADMINS', orgId } });
   } catch (e: any) {
     console.error('[UpgradeService] Email to org admins failed:', e?.message || e);
   }

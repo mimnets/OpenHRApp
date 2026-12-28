@@ -17,6 +17,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { generate, LlmProvider } from '../_shared/llm.ts';
 import { signUnsubscribe } from '../_shared/unsubscribe.ts';
 import { renderEmail, styleInlineContent } from '../_shared/emailLayout.ts';
+import { cleanName, fillTemplate, sanitizeModelHtml } from '../_shared/emailSafety.ts';
+import { isValidEmail } from '../_shared/outreach.ts';
 
 const FROM_EMAIL = 'OpenHRApp <noreply@openhrapp.com>';
 const APP_URL = 'https://openhrapp.com';
@@ -25,10 +27,6 @@ function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json' },
   });
-}
-
-function render(tpl: string, vars: Record<string, string>): string {
-  return tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, k) => vars[k] ?? '');
 }
 
 const SYSTEM_PROMPT = [
@@ -112,7 +110,7 @@ Deno.serve(async (req: Request) => {
       const stage = stages.find((d) => d === c.age);
       if (stage === undefined) { skipped++; continue; }
 
-      if (!c.email || suppressed.has(c.email.toLowerCase())) { skipped++; continue; }
+      if (!isValidEmail(c.email) || suppressed.has(c.email.toLowerCase())) { skipped++; continue; }
 
       // Belt and braces alongside the unique constraint: cheaper to check than
       // to generate copy and then have the insert reject it.
@@ -131,8 +129,8 @@ Deno.serve(async (req: Request) => {
           : '',
       };
 
-      let subject = render(tpl.subject_template, vars);
-      let html    = render(tpl.body_template, vars);
+      let subject = fillTemplate(tpl.subject_template, vars, { html: false });
+      let html    = fillTemplate(tpl.body_template, vars, { html: true });
       let aiUsed  = false;
       // Why this message went out plain. Recorded in the ledger below, because
       // a send that quietly degraded looks identical to one from a template
@@ -164,8 +162,8 @@ Deno.serve(async (req: Request) => {
             const cleaned = result.text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
             const parsed = JSON.parse(cleaned);
             if (typeof parsed.subject === 'string' && typeof parsed.body_html === 'string') {
-              subject = parsed.subject.trim();
-              html = parsed.body_html.trim();
+              subject = cleanName(parsed.subject, subject, 150);
+              html = sanitizeModelHtml(parsed.body_html, APP_URL).trim();
               aiUsed = true;
             }
           } catch {
@@ -258,7 +256,8 @@ async function resolveAudience(admin: any, audience: string): Promise<Candidate[
   const { data: profiles } = await admin
     .from('profiles')
     .select('id, name, email, role, verified, organization_id, created')
-    .in('organization_id', orgIds);
+    .in('organization_id', orgIds)
+    .neq('status', 'INACTIVE');
 
   const byOrg = new Map<string, any[]>();
   for (const p of profiles ?? []) {
@@ -292,9 +291,9 @@ async function resolveAudience(admin: any, audience: string): Promise<Candidate[
       email: adminProfile.email,
       profileId: adminProfile.id,
       orgId: org.id,
-      orgName: org.name ?? 'your organization',
+      orgName: cleanName(org.name, 'your organization'),
       // First name only — "Hi Mohammed" reads better than the full legal name.
-      adminName: (adminProfile.name ?? '').trim().split(/\s+/)[0] || 'there',
+      adminName: cleanName(adminProfile.name).split(' ')[0] || 'there',
       trialEnd: org.trial_end_date ?? null,
     };
 

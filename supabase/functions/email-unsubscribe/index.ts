@@ -9,6 +9,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { verifyUnsubscribe } from '../_shared/unsubscribe.ts';
+import { escapeHtml } from '../_shared/emailSafety.ts';
 
 function page(title: string, message: string, ok: boolean): Response {
   const accent = ok ? '#0f766e' : '#b91c1c';
@@ -23,7 +24,11 @@ function page(title: string, message: string, ok: boolean): Response {
   <h1 style="font-size:1.6rem;line-height:1.2;margin:0 0 .75rem;color:${accent}">${title}</h1>
   <p style="line-height:1.6;color:#3c4f4d;margin:0">${message}</p>
 </main></body></html>`,
-    { status: ok ? 200 : 400, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+    { status: ok ? 200 : 400, headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      'X-Content-Type-Options': 'nosniff',
+    } },
   );
 }
 
@@ -76,7 +81,7 @@ Deno.serve(async (req: Request) => {
   console.log(`[email-unsubscribe] suppressed ${email}`);
   return page(
     'You have been unsubscribed',
-    `We will not send any more outreach, onboarding or reminder email to <strong>${email}</strong>. ` +
+    `We will not send any more outreach, onboarding or reminder email to <strong>${escapeHtml(email)}</strong>. ` +
     'Essential account messages, such as password resets, are unaffected.',
     true,
   );

@@ -7,6 +7,7 @@
 //   - Inserts a bell notification for each ADMIN/HR profile.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { cleanName, htmlName } from '../_shared/emailSafety.ts';
 
 const FROM_EMAIL = 'OpenHRApp <noreply@openhrapp.com>';
 
@@ -89,7 +90,8 @@ Deno.serve(async (req: Request) => {
     const { data: admins } = await admin
       .from('profiles').select('id, name')
       .eq('organization_id', org.id)
-      .in('role', ['ADMIN', 'HR']);
+      .in('role', ['ADMIN', 'HR'])
+      .neq('status', 'INACTIVE');
 
     const { data: authData } = await admin.auth.admin.listUsers();
     const authMap = new Map(authData?.users?.map((u) => [u.id, u.email]) ?? []);
@@ -115,9 +117,9 @@ Deno.serve(async (req: Request) => {
       await sendEmail(
         resendKey,
         email,
-        `Daily Attendance Report — ${dateStr} — ${org.name}`,
+        `Daily Attendance Report — ${dateStr} — ${cleanName(org.name)}`,
         `<h2>Daily Attendance Report</h2>
-         <p><strong>Organization:</strong> ${org.name}</p>
+         <p><strong>Organization:</strong> ${htmlName(org.name)}</p>
          <p><strong>Date:</strong> ${dateStr}</p>
          <table style="border-collapse:collapse;margin-top:16px;">
            <tr style="background:#f8f9fa;">

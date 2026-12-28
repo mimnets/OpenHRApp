@@ -9,6 +9,7 @@
 //    reviews and managers with pending reviews.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { cleanName, htmlName } from '../_shared/emailSafety.ts';
 
 const FROM_EMAIL = 'OpenHRApp <noreply@openhrapp.com>';
 
@@ -153,7 +154,8 @@ Deno.serve(async (req: Request) => {
       for (const rev of pendingReviews ?? []) {
         const { data: empProfile } = await admin
           .from('profiles').select('id, name')
-          .eq('employee_id', rev.employee_id).eq('organization_id', cycle.organization_id).maybeSingle();
+          .eq('employee_id', rev.employee_id).eq('organization_id', cycle.organization_id)
+          .neq('status', 'INACTIVE').maybeSingle();
         if (!empProfile) continue;
 
         await admin.from('notifications').insert({
@@ -172,9 +174,9 @@ Deno.serve(async (req: Request) => {
           if (email) {
             await sendEmail(
               resendKey, email,
-              `Review deadline in ${daysLeft} day${daysLeft > 1 ? 's' : ''} — ${cycle.name}`,
-              `<p>Dear ${empProfile.name || 'Team Member'},</p>
-               <p>Your self-assessment for <strong>${cycle.name}</strong> is due in <strong>${daysLeft} day${daysLeft > 1 ? 's' : ''}</strong>. Please log in to complete it.</p>`,
+              `Review deadline in ${daysLeft} day${daysLeft > 1 ? 's' : ''} — ${cleanName(cycle.name)}`,
+              `<p>Dear ${htmlName(empProfile.name, 'Team Member')},</p>
+               <p>Your self-assessment for <strong>${htmlName(cycle.name)}</strong> is due in <strong>${daysLeft} day${daysLeft > 1 ? 's' : ''}</strong>. Please log in to complete it.</p>`,
             );
           }
         }

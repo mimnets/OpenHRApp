@@ -9,10 +9,12 @@
 // no shorthand Outlook mangles, explicit widths, and a light background painted
 // on every layer so Gmail's dark mode cannot leave dark text on a dark ground.
 
+import { escapeHtml } from './emailSafety.ts';
+
 export interface EmailLayoutOptions {
   /** Inner HTML: the message itself, without any wrapper. */
   content: string;
-  /** Optional short line under the wordmark, e.g. the organization name. */
+  /** Optional short line under the wordmark, e.g. the organization name. Plain text: it is escaped here. */
   preheader?: string;
   unsubscribeUrl?: string;
   /** Adds a visible test banner. Never set this for a real send. */
@@ -37,7 +39,7 @@ const GROUND = '#f4f7f6';
 function preheaderBlock(text?: string): string {
   if (!text) return '';
   const spacer = '&#847;&zwnj;&nbsp;'.repeat(60);
-  return `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${GROUND};">${text}${spacer}</div>`;
+  return `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:${GROUND};">${escapeHtml(text)}${spacer}</div>`;
 }
 
 export function renderEmail(opts: EmailLayoutOptions): string {

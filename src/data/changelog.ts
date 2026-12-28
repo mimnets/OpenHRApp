@@ -25,6 +25,9 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Offboarding an employee now ends their open sessions and blocks their login and data access on the server right away. Reactivating them restores access.' },
       { type: 'security', description: 'Suspended organizations are now locked on the server as well as in the app.' },
       { type: 'fix', description: 'Offboarded managers, HR and admins no longer receive leave request emails.' },
+      { type: 'security', description: 'Hardened all system emails. Notices about leave and plan requests are now written on the server from the saved request, are sent once, and go only to the right people. Names are shown as plain text.' },
+      { type: 'security', description: 'The email report log is now visible to ADMIN and HR only, and it no longer keeps the personal content of bulk emails.' },
+      { type: 'improvement', description: 'The email address on a profile now always matches the sign-in address. Offboarded people no longer receive system emails, and the demo organization no longer sends leave or plan emails.' },
     ],
   },
   {

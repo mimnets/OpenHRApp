@@ -11,6 +11,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { denyBlockedCaller } from '../_shared/employeeAccess.ts';
+import { claimEmailEvent, cleanName, releaseEmailEvent } from '../_shared/emailSafety.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -38,6 +39,8 @@ interface LeaveRecord {
   manager_remarks: string | null;
   approver_remarks: string | null;
   organization_id: string;
+  decided_by: string | null;
+  decided_at: string | null;
 }
 
 interface Profile {
@@ -321,6 +324,32 @@ function buildHrEmail(leave: LeaveRecord, action: LeaveAction, employeeName: str
   }
 }
 
+// ── Which notice may be sent ────────────────────────────────────────────────────
+
+/**
+ * Says whether this notice is true and the caller is the person who caused it. The request body
+ * only names an action; the stored leave decides. The database writes decided_by (0054) and
+ * lets only the assigned manager, ADMIN or HR act on a leave (0050).
+ */
+function mayNotify(leave: LeaveRecord, action: LeaveAction, caller: { id: string; role: string }): boolean {
+  const isHr = ['ADMIN', 'HR', 'SUPER_ADMIN'].includes(caller.role);
+  const isManager = leave.line_manager_id === caller.id && leave.employee_id !== caller.id;
+  const decided = leave.decided_by === caller.id;
+
+  switch (action) {
+    case 'SUBMITTED':
+      return ['PENDING_MANAGER', 'PENDING_HR'].includes(leave.status) && (leave.employee_id === caller.id || isHr);
+    case 'MANAGER_APPROVED':
+      return leave.status === 'PENDING_HR' && (isManager || (isHr && leave.employee_id !== caller.id));
+    case 'MANAGER_REJECTED':
+      return leave.status === 'REJECTED' && decided && (isManager || isHr);
+    case 'HR_APPROVED':
+      return leave.status === 'APPROVED' && decided && isHr;
+    case 'HR_REJECTED':
+      return leave.status === 'REJECTED' && decided && isHr;
+  }
+}
+
 // ── Main handler ────────────────────────────────────────────────────────────────
 
 Deno.serve(async (req: Request) => {
@@ -422,6 +451,26 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    if (!mayNotify(leaveRecord, action, { id: caller.id, role: callerProfile?.role ?? '' })) {
+      console.warn(`[NotifyLeaveEmail] ${action} does not match leave ${leaveId} for caller ${caller.id}`);
+      return new Response(JSON.stringify({ message: 'This notice does not match the leave request' }), {
+        status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // The public demo must not use up the mail quota.
+    const { data: org } = await adminClient
+      .from('organizations').select('is_demo').eq('id', leaveRecord.organization_id).maybeSingle();
+    if (org?.is_demo) {
+      return new Response(JSON.stringify({ sent: 0, message: 'The demo sends no email' }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Free text goes into subjects, so keep it short and on one line.
+    leaveRecord.type = cleanName(leaveRecord.type, 'Leave', 60);
+    leaveRecord.employee_name = cleanName(leaveRecord.employee_name, 'Employee');
+
     // ── Resolve profiles ────────────────────────────────────────────────────
 
     // Offboarded people (INACTIVE) get no leave emails.
@@ -431,7 +480,8 @@ Deno.serve(async (req: Request) => {
       .from('profiles')
       .select('id, name, email, role, status')
       .eq('id', leaveRecord.employee_id)
-      .single();
+      .eq('organization_id', leaveRecord.organization_id)
+      .maybeSingle();
 
     // Manager (if line_manager_id is set)
     let managerProfile: Profile | null = null;
@@ -440,6 +490,7 @@ Deno.serve(async (req: Request) => {
         .from('profiles')
         .select('id, name, email, role')
         .eq('id', leaveRecord.line_manager_id)
+        .eq('organization_id', leaveRecord.organization_id)
         .neq('status', 'INACTIVE')
         .maybeSingle();
       managerProfile = mgr as Profile | null;
@@ -458,8 +509,8 @@ Deno.serve(async (req: Request) => {
     // ── Build and send emails ───────────────────────────────────────────────
     const emails: Array<{ to: string; subject: string; html: string }> = [];
 
-    const empName = employeeProfile?.name || leaveRecord.employee_name || 'Employee';
-    const mgrName = managerProfile?.name || null;
+    const empName = cleanName(employeeProfile?.name, leaveRecord.employee_name);
+    const mgrName = cleanName(managerProfile?.name) || null;
     const empEmail = employeeProfile?.status === 'INACTIVE' ? null : employeeProfile?.email;
 
     // 1. Email to employee
@@ -504,6 +555,24 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Each notice goes out once. A new decision has a new time, so it is a new notice.
+    const { result: claim, key: eventKey } = await claimEmailEvent(adminClient, {
+      kind: action === 'SUBMITTED' ? 'leave-submitted' : 'leave-decision',
+      id: `${leaveRecord.id}:${action}:${leaveRecord.decided_at ?? ''}`,
+      organizationId: leaveRecord.organization_id,
+      callerId: caller.id,
+      maxPerHour: action === 'SUBMITTED' ? 20 : 200,
+    });
+    if (claim !== 'ok') {
+      const [status, message] = claim === 'duplicate' ? [200, 'Already sent']
+        : claim === 'limited' ? [429, 'Too many notices. Please try again later.']
+        : [500, 'Could not record the notice'];
+      if (claim === 'error') console.error('[NotifyLeaveEmail] email_events is not usable');
+      return new Response(JSON.stringify({ sent: 0, message }), {
+        status: status as number, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     // ── Send via Resend ─────────────────────────────────────────────────────
     let sent = 0;
     let failed = 0;
@@ -535,6 +604,8 @@ Deno.serve(async (req: Request) => {
         console.error(`[NotifyLeaveEmail] Network error for ${email.to}:`, e);
       }
     }
+
+    if (sent === 0) await releaseEmailEvent(adminClient, eventKey);
 
     console.log(`[NotifyLeaveEmail] Action=${action} leaveId=${leaveId} — sent ${sent}, failed ${failed}`);
 

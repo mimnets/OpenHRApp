@@ -21,6 +21,7 @@
 // EXPIRED still exists and still means read-only, but only a super admin can apply it now.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { cleanName, htmlName } from '../_shared/emailSafety.ts';
 
 const FROM_EMAIL = 'OpenHRApp <noreply@openhrapp.com>';
 
@@ -118,7 +119,8 @@ Deno.serve(async (req: Request) => {
       .from('profiles')
       .select('id, name, email')
       .eq('organization_id', org.id)
-      .eq('role', 'ADMIN');
+      .eq('role', 'ADMIN')
+      .neq('status', 'INACTIVE');
 
     for (const adm of admins ?? []) {
       if (!adm.email) {
@@ -129,10 +131,10 @@ Deno.serve(async (req: Request) => {
       await sendEmail(
         resendKey,
         adm.email,
-        `Your ad-free period has ended — ${org.name}`,
+        `Your ad-free period has ended — ${cleanName(org.name)}`,
         `<h2>Your ad-free period has ended</h2>
-         <p>Dear ${adm.name || 'Admin'},</p>
-         <p>The first 14 days for <strong>${org.name}</strong> are up, so you will start seeing
+         <p>Dear ${htmlName(adm.name, 'Admin')},</p>
+         <p>The first 14 days for <strong>${htmlName(org.name)}</strong> are up, so you will start seeing
             ads in OpenHRApp from today.</p>
          <p><strong>Nothing else changes.</strong> OpenHRApp is free forever — every feature
             stays available, there are no employee limits, and nothing has been switched off.</p>
@@ -182,11 +184,12 @@ Deno.serve(async (req: Request) => {
         .from('profiles')
         .select('id, name, email')
         .eq('organization_id', org.id)
-        .eq('role', 'ADMIN');
+        .eq('role', 'ADMIN')
+        .neq('status', 'INACTIVE');
 
       const isUrgent = daysLeft <= 3;
       const dayLabel = daysLeft === 1 ? 'day' : 'days';
-      const subject = `Your ad-free period ends in ${daysLeft} ${dayLabel} — ${org.name}`;
+      const subject = `Your ad-free period ends in ${daysLeft} ${dayLabel} — ${cleanName(org.name)}`;
 
       for (const adm of admins ?? []) {
         if (!adm.email) {
@@ -199,8 +202,8 @@ Deno.serve(async (req: Request) => {
           adm.email,
           subject,
           `<h2>Your ad-free period is ending</h2>
-           <p>Dear ${adm.name || 'Admin'},</p>
-           <p>The ad-free period for <strong>${org.name}</strong> ends in
+           <p>Dear ${htmlName(adm.name, 'Admin')},</p>
+           <p>The ad-free period for <strong>${htmlName(org.name)}</strong> ends in
               <strong>${daysLeft} ${dayLabel}</strong>, after which you will start seeing ads.</p>
            <p><strong>You do not need to do anything.</strong> OpenHRApp stays free and every
               feature keeps working — this is not a trial that runs out.</p>
