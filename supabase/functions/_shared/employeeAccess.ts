@@ -55,3 +55,32 @@ export function denyTargetAccess(
   }
   return null;
 }
+
+/**
+ * Returns why this caller may not use the service at all, or null if they may: offboarded
+ * accounts and members of a suspended organization. Call it with a service-role client, which
+ * skips the row policies that enforce the same rule (migration 0057).
+ */
+export async function denyBlockedCaller(
+  // deno-lint-ignore no-explicit-any
+  adminClient: any,
+  caller: AccessProfile & { status?: string | null },
+): Promise<Denial | null> {
+  if (caller.status === 'INACTIVE') {
+    return { status: 403, message: 'Your account has been deactivated' };
+  }
+  if (caller.role === 'SUPER_ADMIN' || !caller.organization_id) return null;
+
+  const { data: org, error } = await adminClient
+    .from('organizations')
+    .select('subscription_status')
+    .eq('id', caller.organization_id)
+    .maybeSingle();
+  if (error || !org) {
+    return { status: 500, message: 'Could not check your organization. Please try again.' };
+  }
+  if (org.subscription_status === 'SUSPENDED') {
+    return { status: 403, message: 'Your organization is suspended' };
+  }
+  return null;
+}

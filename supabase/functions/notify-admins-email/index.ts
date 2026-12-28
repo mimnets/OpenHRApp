@@ -4,6 +4,7 @@
 // Deno runtime (Supabase Edge Functions)
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { denyBlockedCaller } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -77,7 +78,7 @@ Deno.serve(async (req: Request) => {
     // cross-tenant phishing channel wearing our own From: address.
     const { data: callerProfile } = await adminClient
       .from('profiles')
-      .select('role, organization_id')
+      .select('role, organization_id, status')
       .eq('id', caller.id)
       .maybeSingle();
 
@@ -96,6 +97,13 @@ Deno.serve(async (req: Request) => {
       console.warn(`[NotifyAdminsEmail] Unauthorized ${target} send attempted by ${caller.id}`);
       return new Response(JSON.stringify({ message: 'Forbidden' }), {
         status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const blocked = callerProfile ? await denyBlockedCaller(adminClient, callerProfile) : null;
+    if (blocked) {
+      return new Response(JSON.stringify({ message: blocked.message }), {
+        status: blocked.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 

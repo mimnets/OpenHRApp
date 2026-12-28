@@ -3,7 +3,7 @@
 // confirms the email in auth (so they can log in) and flips profiles.verified.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { denyTargetAccess } from '../_shared/employeeAccess.ts';
+import { denyBlockedCaller, denyTargetAccess } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -42,7 +42,7 @@ Deno.serve(async (req: Request) => {
     // Fetch caller's profile to verify role + org
     const { data: callerProfile, error: profileErr } = await adminClient
       .from('profiles')
-      .select('role, organization_id')
+      .select('role, organization_id, status')
       .eq('id', caller.id)
       .single();
 
@@ -50,6 +50,8 @@ Deno.serve(async (req: Request) => {
     if (!['ADMIN', 'HR', 'SUPER_ADMIN'].includes(callerProfile.role)) {
       return jsonError(403, 'Only ADMIN or HR can verify employees');
     }
+    const blocked = await denyBlockedCaller(adminClient, callerProfile);
+    if (blocked) return jsonError(blocked.status, blocked.message);
 
     const body = await req.json().catch(() => ({}));
     const userId = body?.userId?.toString()?.trim() ?? '';

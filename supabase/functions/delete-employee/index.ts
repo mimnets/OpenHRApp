@@ -6,7 +6,7 @@
 // only removes the profiles row and leaves the auth.users record orphaned.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { denyTargetAccess } from '../_shared/employeeAccess.ts';
+import { denyBlockedCaller, denyTargetAccess } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -45,7 +45,7 @@ Deno.serve(async (req: Request) => {
     // Fetch caller's profile to verify role + org
     const { data: callerProfile, error: profileErr } = await adminClient
       .from('profiles')
-      .select('role, organization_id')
+      .select('role, organization_id, status')
       .eq('id', caller.id)
       .single();
 
@@ -53,6 +53,8 @@ Deno.serve(async (req: Request) => {
     if (!['ADMIN', 'HR', 'SUPER_ADMIN'].includes(callerProfile.role)) {
       return jsonError(403, 'Only ADMIN or HR can delete employees');
     }
+    const blocked = await denyBlockedCaller(adminClient, callerProfile);
+    if (blocked) return jsonError(blocked.status, blocked.message);
 
     const body = await req.json().catch(() => ({}));
     const userId = body?.userId?.toString()?.trim() ?? '';

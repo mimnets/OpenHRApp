@@ -47,6 +47,8 @@ const TENANT_PREDICATES = [
   'auth.uid',
   'id = public.auth_org_id',
   'id = auth_org_id',
+  // 0057: the caller's own organization, also while it is suspended. Only for organizations.id.
+  'id = public.auth_home_org_id()',
 ];
 
 interface Policy {

@@ -61,6 +61,7 @@ const db = vi.hoisted(() => ({
   profiles: [] as Profile[],
   callerId: 'caller',
   countFails: false,
+  orgStatus: 'ACTIVE' as string | null,
   createUser: vi.fn(),
   deleteUser: vi.fn(),
   upsert: vi.fn(),
@@ -86,7 +87,11 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
         resend: async () => ({}),
         admin: { createUser: db.createUser, deleteUser: db.deleteUser },
       },
-      from: () => ({
+      from: (table: string) => table === 'organizations' ? {
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({
+          data: db.orgStatus ? { subscription_status: db.orgStatus } : null, error: null,
+        }) }) }),
+      } : ({
         select: (_cols: string, opts?: { count?: string }) => query(!!opts?.count),
         upsert: db.upsert,
         update: (values: unknown) => ({ eq: async (_c: string, id: string) => db.update(id, values) }),
@@ -122,6 +127,7 @@ describe('employee Edge Functions', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     db.countFails = false;
+    db.orgStatus = 'ACTIVE';
     db.createUser.mockResolvedValue({ data: { user: { id: 'new' } }, error: null });
     db.deleteUser.mockResolvedValue({ error: null });
     db.upsert.mockResolvedValue({ error: null });
@@ -196,6 +202,29 @@ describe('employee Edge Functions', () => {
       expect((await act(fn, [person('caller', 'HR'), person('target', 'EMPLOYEE')])).status).toBe(200);
       expect(effect()).toHaveBeenCalledTimes(2);
     });
+  });
+
+  describe.each(['delete-employee', 'admin-offboard-employee', 'admin-verify-employee'])('%s', fn => {
+    it('refuses an offboarded caller', async () => {
+      const res = await act(fn, [person('caller', 'ADMIN', { status: 'INACTIVE' }), person('target', 'EMPLOYEE')]);
+      expect(res.status).toBe(403);
+    });
+    it('refuses a suspended organization, and stops when its status is unknown', async () => {
+      const people = [person('caller', 'ADMIN'), person('target', 'EMPLOYEE')];
+      db.orgStatus = 'SUSPENDED';
+      expect((await act(fn, people)).status).toBe(403);
+      db.orgStatus = null;
+      expect((await act(fn, people)).status).toBe(500);
+      expect(db.deleteUser).not.toHaveBeenCalled();
+      expect(db.update).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+  it('create-employee: refuses an offboarded caller and a suspended organization', async () => {
+    expect((await create(person('caller', 'ADMIN', { status: 'INACTIVE' }), 'EMPLOYEE')).status).toBe(403);
+    db.orgStatus = 'SUSPENDED';
+    expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(403);
+    expect(db.createUser).not.toHaveBeenCalled();
   });
 
   it('admin-verify-employee: refuses a SUPER_ADMIN target and allows an employee', async () => {

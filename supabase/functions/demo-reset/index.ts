@@ -137,6 +137,7 @@ Deno.serve(async (req: Request) => {
             employee_id: def.employeeId,
             department: def.department,
             designation: def.designation,
+            status: 'ACTIVE', // lifts the login ban if a demo visitor offboarded this account
           })
           .eq('id', existingProfile.id);
         console.log(`[demo-reset] Updated existing user: ${def.email}`);

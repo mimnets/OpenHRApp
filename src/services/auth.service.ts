@@ -62,6 +62,10 @@ export const authService = {
     });
 
     if (authError || !authData.user) {
+      // Offboarding bans the login (migration 0057).
+      if (authError?.code === 'user_banned') {
+        return { user: null, error: 'Your account has been deactivated. Please contact your administrator.' };
+      }
       return { user: null, error: authError?.message || 'Login failed.' };
     }
 

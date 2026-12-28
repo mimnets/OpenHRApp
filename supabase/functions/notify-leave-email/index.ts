@@ -10,6 +10,7 @@
 // Deno runtime (Supabase Edge Functions)
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { denyBlockedCaller } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -402,7 +403,7 @@ Deno.serve(async (req: Request) => {
     // name, dates, reason, remarks — emailed out. Bind the record to the caller.
     const { data: callerProfile } = await adminClient
       .from('profiles')
-      .select('role, organization_id')
+      .select('role, organization_id, status')
       .eq('id', caller.id)
       .maybeSingle();
 
@@ -414,12 +415,21 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const blocked = callerProfile ? await denyBlockedCaller(adminClient, callerProfile) : null;
+    if (blocked) {
+      return new Response(JSON.stringify({ message: blocked.message }), {
+        status: blocked.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     // ── Resolve profiles ────────────────────────────────────────────────────
+
+    // Offboarded people (INACTIVE) get no leave emails.
 
     // Employee
     const { data: employeeProfile } = await adminClient
       .from('profiles')
-      .select('id, name, email, role')
+      .select('id, name, email, role, status')
       .eq('id', leaveRecord.employee_id)
       .single();
 
@@ -430,7 +440,8 @@ Deno.serve(async (req: Request) => {
         .from('profiles')
         .select('id, name, email, role')
         .eq('id', leaveRecord.line_manager_id)
-        .single();
+        .neq('status', 'INACTIVE')
+        .maybeSingle();
       managerProfile = mgr as Profile | null;
     }
 
@@ -439,7 +450,8 @@ Deno.serve(async (req: Request) => {
       .from('profiles')
       .select('id, name, email, role')
       .eq('organization_id', leaveRecord.organization_id)
-      .in('role', ['ADMIN', 'HR']);
+      .in('role', ['ADMIN', 'HR'])
+      .neq('status', 'INACTIVE');
 
     const hrAdmins: Profile[] = (hrProfiles as Profile[] | null) ?? [];
 
@@ -448,7 +460,7 @@ Deno.serve(async (req: Request) => {
 
     const empName = employeeProfile?.name || leaveRecord.employee_name || 'Employee';
     const mgrName = managerProfile?.name || null;
-    const empEmail = employeeProfile?.email;
+    const empEmail = employeeProfile?.status === 'INACTIVE' ? null : employeeProfile?.email;
 
     // 1. Email to employee
     if (empEmail) {

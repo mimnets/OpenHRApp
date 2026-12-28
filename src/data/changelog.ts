@@ -22,6 +22,9 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Restricted direct database access to employee profiles and internal maintenance functions, and set a minimum retention of 12 months for audit logs.' },
       { type: 'fix', description: 'The last active admin of an organization can no longer be deleted when the only other admin is already offboarded.' },
       { type: 'security', description: 'Self-hosted Docker setup: the database admin page (Studio) is now reachable from the server itself only, and the gateway admin port is no longer published. If you self-host with the included docker-compose.yml, update and recreate these containers. See the README.' },
+      { type: 'security', description: 'Offboarding an employee now ends their open sessions and blocks their login and data access on the server right away. Reactivating them restores access.' },
+      { type: 'security', description: 'Suspended organizations are now locked on the server as well as in the app.' },
+      { type: 'fix', description: 'Offboarded managers, HR and admins no longer receive leave request emails.' },
     ],
   },
   {
