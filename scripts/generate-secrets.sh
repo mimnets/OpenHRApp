@@ -139,10 +139,6 @@ SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY}
 # --- Cron Job Secret ---
 CRON_SECRET=${CRON_SECRET}
 
-# --- Supabase Studio ---
-DASHBOARD_USERNAME=admin
-DASHBOARD_PASSWORD=admin
-
 # --- Frontend (build-time env vars for Vite) ---
 VITE_SUPABASE_URL=http://localhost:8000
 VITE_SUPABASE_ANON_KEY=${ANON_KEY}
@@ -168,7 +164,7 @@ echo -e "    CRON_SECRET:         ${CRON_SECRET:0:12}..."
 echo -e "    DEMO_USER_PASSWORD:  ${DEMO_USER_PASSWORD}"
 echo ""
 echo -e "  ${BOLD}Next steps:${NC}"
-echo -e "    1. Edit .env to set DASHBOARD_USERNAME and DASHBOARD_PASSWORD"
+echo -e "    1. Review the values in .env"
 echo -e "    2. Run: ${GREEN}docker compose up -d${NC}"
 echo -e "    3. Open: ${GREEN}http://localhost:3000${NC}"
 echo ""

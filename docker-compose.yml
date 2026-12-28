@@ -6,7 +6,7 @@
 #
 # Prerequisites:
 #   1. Copy .env.docker to .env (or run: bash scripts/generate-secrets.sh)
-#   2. Edit .env to set DASHBOARD_USERNAME and DASHBOARD_PASSWORD
+#   2. Review the values in .env
 #
 # Services (13):
 #   supabase-db         — PostgreSQL 15 + pg_cron, pg_net
@@ -18,7 +18,7 @@
 #   supabase-minio      — MinIO S3 object store
 #   supabase-meta       — Database introspection
 #   supabase-edge-fn    — Deno Edge Functions runtime
-#   supabase-studio     — Admin UI (port 3001)
+#   supabase-studio     — Admin UI (port 3001, this machine only: it has no login)
 #   supabase-imgproxy   — Image resizing proxy
 #   openhr-frontend     — React SPA served by Nginx (port 3000)
 #   openhr-init         — Auto-setup: migrations + functions + cron (runs once)
@@ -75,7 +75,6 @@ services:
       - openhr-network
     ports:
       - "8000:8000"   # Public API endpoint
-      - "8001:8001"   # Admin API (internal)
     volumes:
       - ./volumes/kong.yml:/etc/kong/kong.yml:ro
     environment:
@@ -86,7 +85,8 @@ services:
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_ADMIN_ACCESS_LOG: /dev/stdout
       KONG_ADMIN_ERROR_LOG: /dev/stderr
-      KONG_ADMIN_LISTEN: "0.0.0.0:8001"
+      # The Admin API has no login and can rewrite every route, so it stays inside the container.
+      KONG_ADMIN_LISTEN: "127.0.0.1:8001"
       KONG_PROXY_LISTEN: "0.0.0.0:8000"
       KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE: 50m
     depends_on:
@@ -386,7 +386,9 @@ services:
     networks:
       - openhr-network
     ports:
-      - "3001:3000"
+      # Studio has no login and full database access. Never publish it on all interfaces;
+      # from another computer, use an SSH tunnel (see README).
+      - "127.0.0.1:3001:3000"
     environment:
       SUPABASE_URL: http://supabase-kong:8000
       SUPABASE_PUBLIC_URL: ${API_EXTERNAL_URL:-http://localhost:8000}
@@ -477,10 +479,6 @@ services:
       CRON_SECRET: ${CRON_SECRET:-openhr-cron-dev-secret}
       ANON_KEY: ${ANON_KEY:-}
       SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:-}
-
-      # Studio credentials (for printing)
-      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:-admin}
-      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-admin}
 
       # Max wait for services (seconds)
       MAX_WAIT_SEC: "120"

@@ -21,6 +21,7 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Tightened the permission checks for creating, verifying, offboarding and deleting employee accounts. Only an ADMIN can now create, offboard or delete another ADMIN.' },
       { type: 'security', description: 'Restricted direct database access to employee profiles and internal maintenance functions, and set a minimum retention of 12 months for audit logs.' },
       { type: 'fix', description: 'The last active admin of an organization can no longer be deleted when the only other admin is already offboarded.' },
+      { type: 'security', description: 'Self-hosted Docker setup: the database admin page (Studio) is now reachable from the server itself only, and the gateway admin port is no longer published. If you self-host with the included docker-compose.yml, update and recreate these containers. See the README.' },
     ],
   },
   {

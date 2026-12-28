@@ -198,11 +198,7 @@ cd OpenHRApp
 bash scripts/generate-secrets.sh
 ```
 
-Edit `.env` to set your Studio credentials (at minimum):
-```
-DASHBOARD_USERNAME=your-username
-DASHBOARD_PASSWORD=your-secure-password
-```
+Review the values in `.env` before you start.
 
 #### 2. Start Everything
 
@@ -221,10 +217,18 @@ docker compose logs openhr-init -f
 | Service | URL | Description |
 |---------|-----|-------------|
 | **OpenHR App** | [http://localhost:3000](http://localhost:3000) | The HRMS frontend |
-| **Supabase Studio** | [http://localhost:3001](http://localhost:3001) | Database admin UI |
+| **Supabase Studio** | [http://localhost:3001](http://localhost:3001) | Database admin UI, reachable from this machine only |
 | **Supabase API** | [http://localhost:8000](http://localhost:8000) | Kong API gateway (REST, Auth, Storage, Realtime) |
 
 First time? Click **Get Started** on the landing page to register your organization.
+
+**Studio has no login** and gives full access to the database, so it listens on `127.0.0.1` only. Do not open port 3001 to the internet. If OpenHR runs on another server, use an SSH tunnel and then open `http://localhost:3001`:
+
+```bash
+ssh -L 3001:127.0.0.1:3001 user@your-server
+```
+
+**Upgrading an older install?** Run `git pull`, then `docker compose up -d --force-recreate supabase-kong supabase-studio`. Older versions published Studio and the Kong Admin API (port 8001) on all network interfaces.
 
 #### What's Included
 
@@ -241,7 +245,7 @@ The stack runs 13 containers covering every Supabase service:
 | `openhr-minio` | MinIO S3 object store for uploaded files |
 | `openhr-meta` | Database introspection for Studio |
 | `openhr-edge-fn` | Deno Edge Functions runtime (21 functions deployed) |
-| `openhr-studio` | Supabase Studio admin UI (port 3001) |
+| `openhr-studio` | Supabase Studio admin UI (port 3001, this machine only) |
 | `openhr-imgproxy` | Image resizing proxy for uploaded photos |
 | `openhr-frontend` | React 19 SPA served by Nginx (port 3000) |
 | `openhr-init` | Auto-setup container (runs once — migrations, functions, cron) |
