@@ -1,0 +1,207 @@
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { denyRoleAssignment, denyTargetAccess } from '../../supabase/functions/_shared/employeeAccess';
+
+/**
+ * Guards who may create, delete, offboard or verify an employee account. The second half runs
+ * the real Edge Function handlers against a fake Supabase client, because a correct rule that a
+ * function does not call (or calls too late) protects nothing.
+ */
+
+const ORG = 'org-1';
+const P = (role: string, organization_id: string | null = ORG) => ({ role, organization_id });
+
+describe('denyRoleAssignment', () => {
+  it.each(['ADMIN', 'HR', 'SUPER_ADMIN'])('never lets %s assign SUPER_ADMIN', caller => {
+    expect(denyRoleAssignment(caller, 'SUPER_ADMIN')?.status).toBe(400);
+  });
+  it('refuses unknown roles', () => {
+    expect(denyRoleAssignment('ADMIN', 'OWNER')?.status).toBe(400);
+    expect(denyRoleAssignment('ADMIN', '')?.status).toBe(400);
+  });
+  it('lets only ADMIN and SUPER_ADMIN assign ADMIN', () => {
+    expect(denyRoleAssignment('HR', 'ADMIN')?.status).toBe(403);
+    expect(denyRoleAssignment('ADMIN', 'ADMIN')).toBeNull();
+    expect(denyRoleAssignment('SUPER_ADMIN', 'ADMIN')).toBeNull();
+  });
+  it.each(['EMPLOYEE', 'TEAM_LEAD', 'MANAGER', 'MANAGEMENT', 'HR'])('lets HR assign %s', role => {
+    expect(denyRoleAssignment('HR', role)).toBeNull();
+  });
+});
+
+describe('denyTargetAccess', () => {
+  const remove = { removesAccess: true };
+  const keep = { removesAccess: false };
+
+  it('does not treat two missing organizations as the same one', () => {
+    expect(denyTargetAccess(P('ADMIN', null), P('EMPLOYEE', null), remove)?.status).toBe(403);
+    expect(denyTargetAccess(P('ADMIN', null), P('SUPER_ADMIN', null), keep)?.status).toBe(403);
+  });
+  it('refuses another organization', () => {
+    expect(denyTargetAccess(P('ADMIN'), P('EMPLOYEE', 'org-2'), keep)?.status).toBe(403);
+  });
+  it('protects a SUPER_ADMIN inside the same organization', () => {
+    expect(denyTargetAccess(P('ADMIN'), P('SUPER_ADMIN'), keep)?.status).toBe(403);
+  });
+  it('stops HR from removing an ADMIN, but not from other actions', () => {
+    expect(denyTargetAccess(P('HR'), P('ADMIN'), remove)?.status).toBe(403);
+    expect(denyTargetAccess(P('HR'), P('ADMIN'), keep)).toBeNull();
+    expect(denyTargetAccess(P('HR'), P('EMPLOYEE'), remove)).toBeNull();
+  });
+  it('lets ADMIN remove an ADMIN and SUPER_ADMIN act anywhere', () => {
+    expect(denyTargetAccess(P('ADMIN'), P('ADMIN'), remove)).toBeNull();
+    expect(denyTargetAccess(P('SUPER_ADMIN', null), P('ADMIN'), remove)).toBeNull();
+  });
+});
+
+// ── the real handlers ───────────────────────────────────────────────────────────────────────
+
+type Profile = { id: string; role: string; organization_id: string | null; status: string };
+
+const db = vi.hoisted(() => ({
+  profiles: [] as Profile[],
+  callerId: 'caller',
+  countFails: false,
+  createUser: vi.fn(),
+  deleteUser: vi.fn(),
+  upsert: vi.fn(),
+  update: vi.fn(),
+}));
+
+vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
+  const query = (counting: boolean) => {
+    let rows = [...db.profiles];
+    const q: any = {
+      eq: (col: keyof Profile, v: unknown) => { rows = rows.filter(r => r[col] === v); return q; },
+      neq: (col: keyof Profile, v: unknown) => { rows = rows.filter(r => r[col] !== v); return q; },
+      single: async () => ({ data: rows[0] ?? null, error: rows[0] ? null : { message: 'none' } }),
+      then: (done: (v: unknown) => void) =>
+        done(counting && db.countFails ? { count: null, error: { message: 'down' } } : { count: rows.length, error: null }),
+    };
+    return q;
+  };
+  return {
+    createClient: () => ({
+      auth: {
+        getUser: async () => ({ data: { user: { id: db.callerId } }, error: null }),
+        resend: async () => ({}),
+        admin: { createUser: db.createUser, deleteUser: db.deleteUser },
+      },
+      from: () => ({
+        select: (_cols: string, opts?: { count?: string }) => query(!!opts?.count),
+        upsert: db.upsert,
+        update: (values: unknown) => ({ eq: async (_c: string, id: string) => db.update(id, values) }),
+      }),
+    }),
+  };
+});
+
+type Handler = (req: Request) => Promise<Response>;
+
+async function load(name: string): Promise<Handler> {
+  let handler: Handler | undefined;
+  vi.stubGlobal('Deno', { env: { get: () => 'http://test' }, serve: (h: Handler) => { handler = h; } });
+  vi.resetModules();
+  await import(`../../supabase/functions/${name}/index.ts`);
+  return handler!;
+}
+
+const post = (body: unknown) => new Request('http://test', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+const person = (id: string, role: string, o: Partial<Profile> = {}): Profile =>
+  ({ id, role, organization_id: ORG, status: 'ACTIVE', ...o });
+
+describe('employee Edge Functions', () => {
+  const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.countFails = false;
+    db.createUser.mockResolvedValue({ data: { user: { id: 'new' } }, error: null });
+    db.deleteUser.mockResolvedValue({ error: null });
+    db.upsert.mockResolvedValue({ error: null });
+    db.update.mockResolvedValue({ error: null });
+  });
+  afterAll(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  const create = async (caller: Profile, role: string) => {
+    db.profiles = [caller];
+    const form = new Map([['email', 'a@b.co'], ['password', 'password1'], ['name', 'A'], ['role', role]]);
+    const req = {
+      method: 'POST',
+      headers: new Headers({ Authorization: 'Bearer t' }),
+      formData: async () => form,
+    } as unknown as Request;
+    return (await load('create-employee'))(req);
+  };
+
+  it.each([['ADMIN', 'super_admin'], ['HR', 'ADMIN']])(
+    'create-employee: %s cannot create %s, and no login is left behind', async (caller, role) => {
+      const res = await create(person('caller', caller), role);
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(db.createUser).not.toHaveBeenCalled();
+      expect(db.upsert).not.toHaveBeenCalled();
+    });
+  it('create-employee: refuses a caller without an organization', async () => {
+    expect((await create(person('caller', 'ADMIN', { organization_id: null }), 'EMPLOYEE')).status).toBe(403);
+    expect(db.createUser).not.toHaveBeenCalled();
+  });
+  it('create-employee: HR can still create an employee', async () => {
+    expect((await create(person('caller', 'HR'), 'EMPLOYEE')).status).toBe(200);
+    expect(db.upsert.mock.calls[0][0]).toMatchObject({ role: 'EMPLOYEE', organization_id: ORG });
+  });
+
+  const act = async (fn: string, profiles: Profile[], body: object = {}) => {
+    db.profiles = profiles;
+    return (await load(fn))(post({ userId: 'target', ...body }));
+  };
+
+  describe.each([
+    ['delete-employee', () => db.deleteUser],
+    ['admin-offboard-employee', () => db.update],
+  ])('%s', (fn, effect) => {
+    it('refuses HR on an ADMIN', async () => {
+      const res = await act(fn, [person('caller', 'HR'), person('target', 'ADMIN'), person('x', 'ADMIN')]);
+      expect(res.status).toBe(403);
+      expect(effect()).not.toHaveBeenCalled();
+    });
+    it('refuses a caller and SUPER_ADMIN target that both have no organization', async () => {
+      const none = { organization_id: null };
+      const res = await act(fn, [person('caller', 'ADMIN', none), person('target', 'SUPER_ADMIN', none)]);
+      expect(res.status).toBe(403);
+      expect(effect()).not.toHaveBeenCalled();
+    });
+    it('does not count an offboarded admin as a remaining admin', async () => {
+      const res = await act(fn, [
+        person('caller', 'SUPER_ADMIN', { organization_id: null }),
+        person('target', 'ADMIN'),
+        person('old', 'ADMIN', { status: 'INACTIVE' }),
+      ]);
+      expect(res.status).toBe(400);
+      expect(effect()).not.toHaveBeenCalled();
+    });
+    it('stops when the remaining admins cannot be counted', async () => {
+      db.countFails = true;
+      const res = await act(fn, [person('caller', 'ADMIN'), person('target', 'ADMIN')]);
+      expect(res.status).toBe(500);
+      expect(effect()).not.toHaveBeenCalled();
+    });
+    it('still works for ADMIN on ADMIN and HR on an employee', async () => {
+      expect((await act(fn, [person('caller', 'ADMIN'), person('target', 'ADMIN')])).status).toBe(200);
+      expect((await act(fn, [person('caller', 'HR'), person('target', 'EMPLOYEE')])).status).toBe(200);
+      expect(effect()).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('admin-verify-employee: refuses a SUPER_ADMIN target and allows an employee', async () => {
+    expect((await act('admin-verify-employee', [person('caller', 'ADMIN'), person('target', 'SUPER_ADMIN')])).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await act('admin-verify-employee', [person('caller', 'HR'), person('target', 'EMPLOYEE')])).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

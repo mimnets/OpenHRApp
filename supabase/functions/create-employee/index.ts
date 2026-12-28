@@ -2,6 +2,7 @@
 // Requires ADMIN or HR caller. Uses service role to create auth.users + profile.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { denyRoleAssignment } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -69,7 +70,14 @@ Deno.serve(async (req: Request) => {
       return jsonError(400, 'Password must be at least 8 characters');
     }
 
+    // Checked before the auth user exists, so a refused request leaves nothing behind.
+    const roleDenial = denyRoleAssignment(callerProfile.role, role);
+    if (roleDenial) return jsonError(roleDenial.status, roleDenial.message);
+
     const orgId = callerProfile.organization_id;
+    if (!orgId && callerProfile.role !== 'SUPER_ADMIN') {
+      return jsonError(403, 'Your account does not belong to an organization');
+    }
 
     // Create auth user
     const { data: authData, error: createErr } = await adminClient.auth.admin.createUser({

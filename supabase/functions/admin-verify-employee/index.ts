@@ -3,6 +3,7 @@
 // confirms the email in auth (so they can log in) and flips profiles.verified.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { denyTargetAccess } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -54,18 +55,16 @@ Deno.serve(async (req: Request) => {
     const userId = body?.userId?.toString()?.trim() ?? '';
     if (!userId) return jsonError(400, 'Missing required field: userId');
 
-    // Resolve target profile and enforce same-org (super admins bypass).
+    // Resolve target profile and check that the caller may act on it (super admins bypass).
     const { data: targetProfile, error: targetErr } = await adminClient
       .from('profiles')
-      .select('organization_id')
+      .select('organization_id, role')
       .eq('id', userId)
       .single();
 
     if (targetErr || !targetProfile) return jsonError(404, 'Employee not found');
-    if (callerProfile.role !== 'SUPER_ADMIN' &&
-        targetProfile.organization_id !== callerProfile.organization_id) {
-      return jsonError(403, 'Cannot verify an employee from another organization');
-    }
+    const denial = denyTargetAccess(callerProfile, targetProfile, { removesAccess: false });
+    if (denial) return jsonError(denial.status, denial.message);
 
     // Confirm the email in auth via direct GoTrue Admin REST call.
     // We avoid supabase-js auth.admin.updateUserById here because esm.sh

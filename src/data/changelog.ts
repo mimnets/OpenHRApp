@@ -15,6 +15,15 @@ export interface ChangelogRelease {
 
 export const changelog: ChangelogRelease[] = [
   {
+    date: '2026-12-28',
+    title: 'Stronger protection for employee accounts',
+    entries: [
+      { type: 'security', description: 'Tightened the permission checks for creating, verifying, offboarding and deleting employee accounts. Only an ADMIN can now create, offboard or delete another ADMIN.' },
+      { type: 'security', description: 'Restricted direct database access to employee profiles and internal maintenance functions, and set a minimum retention of 12 months for audit logs.' },
+      { type: 'fix', description: 'The last active admin of an organization can no longer be deleted when the only other admin is already offboarded.' },
+    ],
+  },
+  {
     date: '2026-12-27',
     title: 'Dev container for developers',
     entries: [

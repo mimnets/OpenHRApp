@@ -6,6 +6,7 @@
 // only removes the profiles row and leaves the auth.users record orphaned.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { denyTargetAccess } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -62,7 +63,7 @@ Deno.serve(async (req: Request) => {
       return jsonError(400, 'You cannot delete your own account');
     }
 
-    // Resolve target profile and enforce same-org (super admins bypass).
+    // Resolve target profile and check that the caller may act on it (super admins bypass).
     const { data: targetProfile, error: targetErr } = await adminClient
       .from('profiles')
       .select('organization_id, role')
@@ -71,20 +72,25 @@ Deno.serve(async (req: Request) => {
 
     if (targetErr || !targetProfile) return jsonError(404, 'Employee not found');
 
-    if (callerProfile.role !== 'SUPER_ADMIN' &&
-        targetProfile.organization_id !== callerProfile.organization_id) {
-      return jsonError(403, 'Cannot delete an employee from another organization');
-    }
+    const denial = denyTargetAccess(callerProfile, targetProfile, { removesAccess: true });
+    if (denial) return jsonError(denial.status, denial.message);
 
-    // Prevent deleting the last admin in an organization
+    // Prevent deleting the last admin in an organization. Only other ACTIVE admins count,
+    // because an offboarded admin cannot run the organization.
     if (targetProfile.role === 'ADMIN' && targetProfile.organization_id) {
       const { count, error: countErr } = await adminClient
         .from('profiles')
         .select('id', { count: 'exact', head: true })
         .eq('organization_id', targetProfile.organization_id)
-        .eq('role', 'ADMIN');
+        .eq('role', 'ADMIN')
+        .eq('status', 'ACTIVE')
+        .neq('id', userId);
 
-      if (!countErr && count !== null && count <= 1) {
+      if (countErr || count === null) {
+        console.error('[DELETE-EMPLOYEE] Admin count failed:', countErr);
+        return jsonError(500, 'Could not check the remaining admins. Please try again.');
+      }
+      if (count < 1) {
         return jsonError(400, 'Cannot delete the last admin of an organization. Promote another user to ADMIN first.');
       }
     }
