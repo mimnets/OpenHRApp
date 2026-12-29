@@ -184,10 +184,29 @@ Deno.serve(async (req: Request) => {
     // ── Step 4: Sign in as the demo user to get session tokens ────────────────
     const anonClient = createClient(supabaseUrl, anonKey);
 
-    const { data: sessionData, error: signInErr } = await anonClient.auth.signInWithPassword({
-      email: targetEmail,
-      password: demoPassword,
-    });
+    const signIn = () => anonClient.auth.signInWithPassword({ email: targetEmail, password: demoPassword });
+    let { data: sessionData, error: signInErr } = await signIn();
+
+    // Visitors share these accounts, so one of them may have changed the password or offboarded
+    // the account. Repair it now instead of waiting for the nightly reset.
+    const repairable = ['invalid_credentials', 'user_banned', 'email_not_confirmed'];
+    if (signInErr && userId && repairable.includes(signInErr.code ?? '')) {
+      const { data: login } = await adminClient.auth.admin.getUserById(userId);
+      if (login?.user?.email?.toLowerCase() === targetEmail) {
+        console.warn(`[demo-login] Repairing ${targetEmail}: ${signInErr.code}`);
+        // Leaving INACTIVE lifts the login ban (migration 0057).
+        const { error: statusErr } = await adminClient
+          .from('profiles').update({ status: 'ACTIVE' }).eq('id', userId);
+        const { error: loginErr } = await adminClient.auth.admin.updateUserById(userId, {
+          password: demoPassword,
+          email_confirm: true,
+        });
+        if (statusErr || loginErr) {
+          console.error('[demo-login] Repair failed:', statusErr?.message ?? loginErr?.message);
+        }
+        ({ data: sessionData, error: signInErr } = await signIn());
+      }
+    }
 
     if (signInErr || !sessionData.session) {
       console.error('[demo-login] Sign-in failed:', signInErr?.message);

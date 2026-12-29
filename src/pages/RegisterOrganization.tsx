@@ -216,7 +216,7 @@ const RegisterOrganization: React.FC<Props> = ({ onBack, onSuccess }) => {
           {step === 'code' && (
             <form onSubmit={handleCodeSubmit} className="space-y-6">
               <p className="text-sm text-slate-600">
-                We sent a code to <span className="font-semibold text-slate-800 break-all">{email}</span>
+                We sent an email to <span className="font-semibold text-slate-800 break-all">{email}</span>. Enter the code from it. If this address already has an account, the email says so and you can sign in instead.
               </p>
               <div className="space-y-1">
                 <label htmlFor="reg-code" className={labelClass}>Verification Code</label>

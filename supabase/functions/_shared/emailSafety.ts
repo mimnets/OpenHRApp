@@ -80,14 +80,21 @@ export function sanitizeModelHtml(html: string, siteUrl: string): string {
 export async function claimEmailEvent(
   // deno-lint-ignore no-explicit-any
   adminClient: any,
-  event: { kind: string; id: string; organizationId: string | null; callerId: string; maxPerHour: number },
-): Promise<{ result: 'ok' | 'duplicate' | 'limited' | 'error'; key: string }> {
+  event: {
+    kind: string; id: string; organizationId: string | null; callerId: string; maxPerHour: number;
+    /** Count the whole organization together instead of each caller. */
+    perOrganization?: boolean;
+  },
+):Promise<{ result: 'ok' | 'duplicate' | 'limited' | 'error'; key: string }> {
   const key = `${event.kind}:${event.id}`;
   const since = new Date(Date.now() - 3_600_000).toISOString();
+  const [column, value] = event.perOrganization && event.organizationId
+    ? ['organization_id', event.organizationId]
+    : ['caller_id', event.callerId];
   const { count, error: countErr } = await adminClient
     .from('email_events')
     .select('event_key', { count: 'exact', head: true })
-    .eq('caller_id', event.callerId)
+    .eq(column, value)
     .like('event_key', `${event.kind}:%`)
     .gte('created', since);
   if (countErr || count === null) return { result: 'error', key };

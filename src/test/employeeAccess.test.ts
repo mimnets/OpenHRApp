@@ -62,6 +62,9 @@ const db = vi.hoisted(() => ({
   callerId: 'caller',
   countFails: false,
   orgStatus: 'ACTIVE' as string | null,
+  isDemo: false,
+  events: [] as Record<string, string>[],
+  resend: vi.fn(),
   createUser: vi.fn(),
   deleteUser: vi.fn(),
   upsert: vi.fn(),
@@ -74,22 +77,39 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
     const q: any = {
       eq: (col: keyof Profile, v: unknown) => { rows = rows.filter(r => r[col] === v); return q; },
       neq: (col: keyof Profile, v: unknown) => { rows = rows.filter(r => r[col] !== v); return q; },
+      limit: () => q,
+      maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
       single: async () => ({ data: rows[0] ?? null, error: rows[0] ? null : { message: 'none' } }),
       then: (done: (v: unknown) => void) =>
         done(counting && db.countFails ? { count: null, error: { message: 'down' } } : { count: rows.length, error: null }),
     };
     return q;
   };
+  // Enough of email_events for claimEmailEvent and releaseEmailEvent.
+  const events = {
+    select: () => {
+      let prefix = '';
+      let rows = db.events;
+      const q: any = {
+        eq: (c: string, v: string) => { rows = rows.filter(e => e[c] === v); return q; },
+        like: (_c: string, v: string) => { prefix = v.replace(/%$/, ''); return q; },
+        gte: async () => ({ count: rows.filter(e => e.event_key.startsWith(prefix)).length, error: null }),
+      };
+      return q;
+    },
+    insert: async (row: Record<string, string>) => { db.events.push(row); return { error: null }; },
+    delete: () => ({ eq: async (_c: string, key: string) => { db.events = db.events.filter(e => e.event_key !== key); } }),
+  };
   return {
     createClient: () => ({
       auth: {
         getUser: async () => ({ data: { user: { id: db.callerId } }, error: null }),
-        resend: async () => ({}),
+        resend: db.resend,
         admin: { createUser: db.createUser, deleteUser: db.deleteUser },
       },
-      from: (table: string) => table === 'organizations' ? {
+      from: (table: string) => table === 'email_events' ? events : table === 'organizations' ? {
         select: () => ({ eq: () => ({ maybeSingle: async () => ({
-          data: db.orgStatus ? { subscription_status: db.orgStatus } : null, error: null,
+          data: db.orgStatus ? { subscription_status: db.orgStatus, is_demo: db.isDemo } : null, error: null,
         }) }) }),
       } : ({
         select: (_cols: string, opts?: { count?: string }) => query(!!opts?.count),
@@ -128,6 +148,8 @@ describe('employee Edge Functions', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     db.countFails = false;
     db.orgStatus = 'ACTIVE';
+    db.isDemo = false;
+    db.events = [];
     db.createUser.mockResolvedValue({ data: { user: { id: 'new' } }, error: null });
     db.deleteUser.mockResolvedValue({ error: null });
     db.upsert.mockResolvedValue({ error: null });
@@ -160,6 +182,39 @@ describe('employee Edge Functions', () => {
   it('create-employee: HR can still create an employee', async () => {
     expect((await create(person('caller', 'HR'), 'EMPLOYEE')).status).toBe(200);
     expect(db.upsert.mock.calls[0][0]).toMatchObject({ role: 'EMPLOYEE', organization_id: ORG });
+    expect(db.resend).toHaveBeenCalledTimes(1);
+  });
+  it('create-employee: creates nothing in the live demo', async () => {
+    db.isDemo = true;
+    expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(403);
+    expect(db.createUser).not.toHaveBeenCalled();
+  });
+  it('create-employee: sends no mail when the profile is refused', async () => {
+    db.upsert.mockResolvedValue({ error: { message: 'bad line manager' } });
+    expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(400);
+    expect(db.deleteUser).toHaveBeenCalledWith('new');
+    expect(db.resend).not.toHaveBeenCalled();
+  });
+  it('create-employee: limits how often the same address is mailed', async () => {
+    for (let i = 0; i < 5; i++) expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(200);
+    expect(db.resend).toHaveBeenCalledTimes(3);
+  });
+  it('create-employee: allows 100 new employees per organization and hour', async () => {
+    db.events = Array.from({ length: 99 }, (_, i) => ({ event_key: `create-employee:${i}`, organization_id: ORG, caller_id: 'someone' }));
+    expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(200);
+    expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(429);
+    expect(db.createUser).toHaveBeenCalledTimes(1);
+    expect(db.events.filter(e => e.event_key.startsWith('create-employee-failed:'))).toEqual([]);
+    expect((await create(person('caller', 'ADMIN', { organization_id: 'other' }), 'EMPLOYEE')).status).toBe(200);
+  });
+  it('create-employee: does not repeat the reason of a failure, and limits failures', async () => {
+    db.createUser.mockResolvedValue({ data: { user: null }, error: { message: 'User already registered' } });
+    const first = await create(person('caller', 'ADMIN'), 'EMPLOYEE');
+    expect(first.status).toBe(400);
+    expect((await first.json()).message).not.toMatch(/registered|exists/i);
+    for (let i = 0; i < 9; i++) await create(person('caller', 'ADMIN'), 'EMPLOYEE');
+    expect((await create(person('caller', 'ADMIN'), 'EMPLOYEE')).status).toBe(429);
+    expect(db.createUser).toHaveBeenCalledTimes(10);
   });
 
   const act = async (fn: string, profiles: Profile[], body: object = {}) => {

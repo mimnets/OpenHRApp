@@ -15,6 +15,17 @@ export interface ChangelogRelease {
 
 export const changelog: ChangelogRelease[] = [
   {
+    date: '2026-12-29',
+    title: 'Safer registration, contact form and live demo',
+    entries: [
+      { type: 'security', description: 'Hardened organization registration: stricter limits, one organization per verification code, and safer logo uploads. If an address already has an account, the email we send says so and explains how to sign in.' },
+      { type: 'security', description: 'The contact form now has stronger limits against spam, enforced on the server.' },
+      { type: 'security', description: 'Check-in photos are now tied more strictly to the attendance record they belong to.' },
+      { type: 'security', description: 'Adding employees now has hourly limits per organization, and the verification email is sent only after the account is complete.' },
+      { type: 'improvement', description: 'The live demo now restores its accounts, organization details, teams and shifts every night, and removes what visitors entered, including check-in photos. Adding employees is turned off in the demo.' },
+    ],
+  },
+  {
     date: '2026-12-28',
     title: 'Stronger protection for employee accounts',
     entries: [

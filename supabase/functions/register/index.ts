@@ -24,10 +24,22 @@ const TURNSTILE_TIMEOUT_MS = 10000;
 const TURNSTILE_MAX_TOKEN = 2048;
 const TURNSTILE_DEFAULT_HOSTS = ['openhrapp.com', 'www.openhrapp.com'];
 
-function callerIp(req: Request): string | null {
-  return req.headers.get('cf-connecting-ip')
-    ?? req.headers.get('x-forwarded-for')?.split(',')[0].trim()
-    ?? null;
+// Each proxy appends the address it saw to X-Forwarded-For, so entries on the left can be
+// forged by the caller. The last public address is the one our own proxy saw. The API is not
+// behind Cloudflare, so cf-connecting-ip is caller-written too. Keep in step with
+// client_ip_from_forwarded() in migration 0059.
+const PRIVATE_IP = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/;
+
+function clientIp(req: Request): string | null {
+  const parts = (req.headers.get('x-forwarded-for') ?? '').slice(-500).split(',');
+  for (const raw of parts.reverse()) {
+    const ip = raw.trim().toLowerCase().replace(/^::ffff:/, '');
+    const isV4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split('.').every((n) => Number(n) <= 255);
+    const isV6 = ip.includes(':') && ip.length <= 45 && /^[0-9a-f:.]+$/.test(ip);
+    if (!isV4 && !isV6) return null;
+    if (!PRIVATE_IP.test(ip)) return ip;
+  }
+  return null;
 }
 
 async function verifyTurnstile(
@@ -355,21 +367,37 @@ async function sendSuperAdminRegistrationEmail(
   }
 }
 
-// ── Verification code email ─────────────────────────────────────────────────
-async function sendVerificationCodeEmail(email: string, code: string): Promise<boolean> {
-  const resendKey = Deno.env.get('RESEND_API_KEY');
-  if (!resendKey) {
-    console.error('[REGISTER] RESEND_API_KEY not set — cannot send verification code');
-    return false;
-  }
-  const html = `
+// ── Emails to the person who registers ──────────────────────────────────────
+function sendVerificationCodeEmail(email: string, code: string): Promise<boolean> {
+  return sendRegistrationEmail(email, `${code} is your OpenHRApp verification code`, `
     <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;color:#0f172a">
       <h2 style="margin:0 0 12px">Verify your email</h2>
       <p>Use this code to finish creating your organization on OpenHRApp:</p>
       <p style="font-size:32px;font-weight:bold;letter-spacing:8px;background:#eef2ff;color:#4f46e5;padding:16px;text-align:center;border-radius:10px;font-family:monospace">${code}</p>
       <p style="color:#64748b;font-size:13px">Enter it on the registration page soon, as it expires. If you did not try to sign up, ignore this email and nothing will be created.</p>
     </div>
-  `;
+  `);
+}
+
+// The page gives the same answer for every address, so only the owner of the mailbox learns
+// that the address already has an account.
+function sendAlreadyRegisteredEmail(email: string): Promise<boolean> {
+  return sendRegistrationEmail(email, 'You already have an OpenHRApp account', `
+    <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;color:#0f172a">
+      <h2 style="margin:0 0 12px">You already have an account</h2>
+      <p>Someone tried to create a new organization on OpenHRApp with this email address, but it already has an account.</p>
+      <p><a href="https://openhrapp.com" style="color:#4f46e5">Open OpenHRApp</a> to sign in. If you forgot your password, use the reset link on the sign-in page.</p>
+      <p style="color:#64748b;font-size:13px">If this was not you, ignore this email. Nothing was changed.</p>
+    </div>
+  `);
+}
+
+async function sendRegistrationEmail(email: string, subject: string, html: string): Promise<boolean> {
+  const resendKey = Deno.env.get('RESEND_API_KEY');
+  if (!resendKey) {
+    console.error('[REGISTER] RESEND_API_KEY not set — cannot send registration email');
+    return false;
+  }
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -377,20 +405,32 @@ async function sendVerificationCodeEmail(email: string, code: string): Promise<b
       body: JSON.stringify({
         from: 'OpenHRApp <noreply@openhrapp.com>',
         to: [email],
-        subject: `${code} is your OpenHRApp verification code`,
+        subject,
         html,
       }),
     });
     if (!res.ok) {
-      console.error(`[REGISTER] Verification email failed: ${res.status} ${await res.text()}`);
+      console.error(`[REGISTER] Registration email failed: ${res.status} ${await res.text()}`);
       return false;
     }
     return true;
   } catch (e) {
-    console.error('[REGISTER] Verification email error:', e);
+    console.error('[REGISTER] Registration email error:', e);
     return false;
   }
 }
+
+// Creating an account takes longer than finding one. Every accepted request takes at least this
+// long, so that the time does not show whether the address has an account.
+const START_MIN_MS = 2500;
+
+// Step 3 must follow a code sent by step 1 within this time.
+const CODE_VALID_MS = 24 * 3_600_000;
+
+const LOGO_EXTENSIONS: Record<string, string> = {
+  'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg',
+};
+const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
 // Step 1 of registration: prove the caller owns the email before anything
 // else is created. Only an unconfirmed auth user (and the empty profile row the
@@ -402,7 +442,8 @@ async function handleStart(
 ): Promise<Response> {
   const email   = formData.get('email')?.toString()?.trim().toLowerCase() ?? '';
   const tsToken = formData.get('turnstileToken')?.toString() ?? '';
-  const ip      = callerIp(req);
+  const ip      = clientIp(req);
+  const started = Date.now();
 
   const turnstileResult = await verifyTurnstile(tsToken, ip, 'register');
   if (!turnstileResult.ok) {
@@ -417,22 +458,31 @@ async function handleStart(
   // Each code sent counts as an attempt, so resends are capped too.
   const { data: allowed, error: rlErr } = await supabase
     .rpc('check_registration_rate_limit', { p_email: email, p_ip: ip });
-  if (rlErr) {
-    console.error('[REGISTER] Rate-limit check failed:', rlErr.message);
-  } else if (allowed === false) {
+  if (rlErr || typeof allowed !== 'boolean') {
+    console.error('[REGISTER] Rate-limit check failed:', rlErr?.message ?? 'no answer');
+    return jsonError(503, 'Registration is not available right now. Please try again shortly.');
+  }
+  if (!allowed) {
     console.warn(`[REGISTER] Rate limit hit for ${email} / ${ip ?? 'unknown IP'}`);
     return jsonError(429, 'Too many attempts. Please try again in an hour.');
   }
 
   // A profile row exists for every auth user (handle_new_user trigger), so
   // "already registered" means it belongs to an organization or a Super Admin.
-  const { data: existingProfile } = await supabase
+  const { data: existingProfile, error: profileErr } = await supabase
     .from('profiles')
     .select('id, organization_id, role')
     .eq('email', email)
     .maybeSingle();
+  if (profileErr) {
+    console.error('[REGISTER] Profile lookup failed:', profileErr.message);
+    return jsonError(503, 'Registration is not available right now. Please try again shortly.');
+  }
   if (existingProfile && (existingProfile.organization_id || existingProfile.role === 'SUPER_ADMIN')) {
-    return jsonError(409, 'This email is already registered. Please sign in instead.');
+    if (!(await sendAlreadyRegisteredEmail(email))) {
+      return jsonError(502, 'Could not send the verification email. Please try again shortly.');
+    }
+    return await codeSentResponse(started);
   }
 
   if (!existingProfile) {
@@ -459,6 +509,23 @@ async function handleStart(
     return jsonError(502, 'Could not send the verification email. Please try again shortly.');
   }
 
+  // Step 3 accepts the address only after this.
+  const { error: markErr } = await supabase
+    .from('registration_attempts')
+    .update({ code_sent_at: new Date().toISOString() })
+    .eq('email', email)
+    .is('code_sent_at', null);
+  if (markErr) {
+    console.error('[REGISTER] Could not record the sent code:', markErr.message);
+    return jsonError(503, 'Registration is not available right now. Please try again shortly.');
+  }
+
+  return await codeSentResponse(started);
+}
+
+async function codeSentResponse(started: number): Promise<Response> {
+  const wait = START_MIN_MS - (Date.now() - started);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   return new Response(
     JSON.stringify({ success: true, message: 'Verification code sent.' }),
     { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -499,8 +566,9 @@ Deno.serve(async (req: Request) => {
 
     // ── Verified caller ───────────────────────────────────────────────────
     // Step 2 (the emailed code) signs the caller in; that session token is the
-    // proof of email ownership, so Turnstile and the rate limit already ran in
-    // step 1. The email comes from the token, never from the form.
+    // proof of email ownership. The email comes from the token, never from the
+    // form. A token can also come from a plain sign-up, so claimRegistration
+    // below checks that step 1 (Turnstile and the rate limit) really ran.
     const accessToken = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
     const { data: { user: authUser } } = await supabase.auth.getUser(accessToken);
     if (!authUser?.email || !authUser.email_confirmed_at) {
@@ -513,10 +581,13 @@ Deno.serve(async (req: Request) => {
     if (!orgName || !adminName || !password) {
       return jsonError(400, 'Missing required fields: orgName, adminName, or password.');
     }
+    if (orgName.length > 200 || adminName.length > 200 || address.length > 500) {
+      return jsonError(400, 'The organization name, admin name or address is too long.');
+    }
     if (password.length < 8) {
       return jsonError(400, 'Password must be at least 8 characters.');
     }
-    if (country.length !== 2) {
+    if (!/^[A-Z]{2}$/.test(country)) {
       return jsonError(400, 'Invalid country code. Must be 2-letter ISO code (e.g., BD, US, IN).');
     }
 
@@ -530,6 +601,15 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
     if (existingProfile?.organization_id || existingProfile?.role === 'SUPER_ADMIN') {
       return jsonError(409, 'This email is already registered. Please sign in instead.');
+    }
+
+    // ── One organization per code ─────────────────────────────────────────
+    const claim = await claimRegistration(supabase, email);
+    if (claim === null) {
+      return jsonError(503, 'Registration is not available right now. Please try again shortly.');
+    }
+    if (claim.length === 0) {
+      return jsonError(409, 'Your verification code was already used or has expired. Please start again with a new code.');
     }
 
     // ── Create Organization ───────────────────────────────────────────────
@@ -550,6 +630,7 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (orgError || !org) {
+      await releaseRegistration(supabase, claim);
       return jsonError(400, 'Database Error (Organization): ' + orgError?.message);
     }
 
@@ -557,10 +638,11 @@ Deno.serve(async (req: Request) => {
 
     // ── Upload logo (non-fatal) ───────────────────────────────────────────
     let logoPath: string | null = null;
-    if (logoFile && logoFile.size > 0) {
+    // The path is built from the checked type only, never from the uploaded file name.
+    const logoExt = logoFile ? LOGO_EXTENSIONS[logoFile.type] : undefined;
+    if (logoFile && logoExt && logoFile.size > 0 && logoFile.size <= LOGO_MAX_BYTES) {
       try {
-        const ext = logoFile.name.split('.').pop() ?? 'webp';
-        const path = `${orgId}/logo.${ext}`;
+        const path = `${orgId}/logo.${logoExt}`;
         const { error: uploadError } = await supabase.storage
           .from('org-logos')
           .upload(path, logoFile, { upsert: true, contentType: logoFile.type });
@@ -582,6 +664,7 @@ Deno.serve(async (req: Request) => {
     if (authError) {
       // Rollback org
       await supabase.from('organizations').delete().eq('id', orgId);
+      await releaseRegistration(supabase, claim);
       return jsonError(400, 'Database Error (User): ' + authError.message);
     }
 
@@ -590,20 +673,39 @@ Deno.serve(async (req: Request) => {
     const ts       = Date.now().toString().slice(-4);
     const adminId  = `ADM-${ts}-${randId}`;
 
-    const { error: profileError } = await supabase.from('profiles').upsert({
-      id:              userId,
-      organization_id: orgId,
-      name:            adminName,
-      email,
-      role:            'ADMIN',
-      employee_id:     adminId,
-      designation:     'System Admin',
-      department:      'Management',
-      verified:        true,
-    });
+    // handle_new_user normally created the row already. This only fills a gap.
+    const { error: rowError } = await supabase.from('profiles')
+      .upsert({ id: userId, email }, { onConflict: 'id', ignoreDuplicates: true });
 
-    if (profileError) {
-      console.error('[REGISTER] Profile creation error (non-fatal):', profileError.message);
+    // Links the profile only while it has no organization, so that a second request with a newer
+    // code cannot replace the organization of the first.
+    const { data: linked, error: linkError } = rowError
+      ? { data: null, error: rowError }
+      : await supabase.from('profiles')
+        .update({
+          organization_id: orgId,
+          name:            adminName,
+          email,
+          role:            'ADMIN',
+          employee_id:     adminId,
+          designation:     'System Admin',
+          department:      'Management',
+          verified:        true,
+        })
+        .eq('id', userId)
+        .is('organization_id', null)
+        .neq('role', 'SUPER_ADMIN')
+        .select('id');
+
+    if (linkError || !linked?.length) {
+      if (logoPath) await supabase.storage.from('org-logos').remove([logoPath]);
+      await supabase.from('organizations').delete().eq('id', orgId);
+      if (!linkError) {
+        return jsonError(409, 'This email is already registered. Please sign in instead.');
+      }
+      console.error('[REGISTER] Profile creation failed:', linkError.message);
+      await releaseRegistration(supabase, claim);
+      return jsonError(500, 'Could not create your account. Please try again.');
     }
 
     // ── Initialize Default Settings ───────────────────────────────────────
@@ -690,6 +792,35 @@ Deno.serve(async (req: Request) => {
     return jsonError(500, 'Internal Server Error: ' + (err as Error).message);
   }
 });
+
+// Uses up the codes sent to this address. It is one UPDATE, so of several parallel requests only
+// one gets rows back. Returns the claimed ids, or null when the check itself failed.
+async function claimRegistration(
+  supabase: ReturnType<typeof createClient>,
+  email: string,
+): Promise<string[] | null> {
+  const { data, error } = await supabase
+    .from('registration_attempts')
+    .update({ used_at: new Date().toISOString() })
+    .eq('email', email)
+    .is('used_at', null)
+    .gte('code_sent_at', new Date(Date.now() - CODE_VALID_MS).toISOString())
+    .select('id');
+  if (error || !data) {
+    console.error('[REGISTER] Could not claim the registration:', error?.message ?? 'no answer');
+    return null;
+  }
+  return data.map((row: { id: string }) => row.id);
+}
+
+/** Gives the claim back when nothing was created, so that the person can try again. */
+async function releaseRegistration(
+  supabase: ReturnType<typeof createClient>,
+  ids: string[],
+): Promise<void> {
+  const { error } = await supabase.from('registration_attempts').update({ used_at: null }).in('id', ids);
+  if (error) console.error('[REGISTER] Could not release the registration:', error.message);
+}
 
 function jsonError(status: number, message: string): Response {
   return new Response(JSON.stringify({ message }), {

@@ -119,16 +119,40 @@ Deno.serve(async (req: Request) => {
 
     // ── Step 2: Ensure demo users exist ──────────────────────────────────────
     for (const def of DEMO_USERS) {
-      // Check profiles first (cheaper than listUsers)
-      const { data: existingProfile } = await supabase
+      // Check profiles first (cheaper than listUsers). The profile only suggests the account; its
+      // sign-in address decides, so that no other account is ever moved into the demo.
+      const { data: candidates, error: findErr } = await supabase
         .from('profiles')
         .select('id')
-        .eq('email', def.email)
-        .maybeSingle();
+        .eq('email', def.email);
+      if (findErr) throw new Error(`Could not look up ${def.email}: ${findErr.message}`);
 
-      if (existingProfile) {
-        // Update org_id and role in case they drifted
-        await supabase
+      let existingId: string | null = null;
+      for (const candidate of candidates ?? []) {
+        const { data: login } = await supabase.auth.admin.getUserById(candidate.id);
+        if (login?.user?.email?.toLowerCase() === def.email) existingId = candidate.id;
+        else console.error(`[demo-reset] Profile ${candidate.id} has a demo address but another login — skipped`);
+      }
+
+      if (existingId) {
+        // Visitors share these accounts and can change the password.
+        const { error: loginErr } = await supabase.auth.admin.updateUserById(existingId, {
+          password: demoPassword,
+          email_confirm: true,
+          user_metadata: { name: def.name },
+        });
+        if (loginErr) console.error(`[demo-reset] Failed to restore the login of ${def.email}: ${loginErr.message}`);
+
+        await supabase.storage.from('avatars').remove([`${existingId}/avatar.webp`]);
+
+        // Setting INACTIVE ends every open session (migration 0057). The update below sets
+        // ACTIVE again, which lifts the login ban.
+        const { error: sessionErr } = await supabase
+          .from('profiles').update({ status: 'INACTIVE' }).eq('id', existingId);
+        if (sessionErr) console.error(`[demo-reset] Failed to end sessions of ${def.email}: ${sessionErr.message}`);
+
+        // Restore everything a visitor can edit
+        const { error: restoreErr } = await supabase
           .from('profiles')
           .update({
             organization_id: orgId,
@@ -137,10 +161,17 @@ Deno.serve(async (req: Request) => {
             employee_id: def.employeeId,
             department: def.department,
             designation: def.designation,
-            status: 'ACTIVE', // lifts the login ban if a demo visitor offboarded this account
+            status: 'ACTIVE',
+            verified: true,
+            avatar: null,
+            mobile: null,
+            emergency_contact: null,
+            location: null,
+            salary: null,
           })
-          .eq('id', existingProfile.id);
-        console.log(`[demo-reset] Updated existing user: ${def.email}`);
+          .eq('id', existingId);
+        if (restoreErr) console.error(`[demo-reset] Failed to restore ${def.email}: ${restoreErr.message}`);
+        else console.log(`[demo-reset] Updated existing user: ${def.email}`);
         continue;
       }
 
@@ -179,6 +210,72 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // ── Step 2b: Restore the organization itself ─────────────────────────────
+    const { data: logos } = await supabase.storage.from('org-logos').list(orgId);
+    if (logos?.length) {
+      await supabase.storage.from('org-logos').remove(logos.map((f: { name: string }) => `${orgId}/${f.name}`));
+    }
+    const { error: orgRestoreErr } = await supabase
+      .from('organizations')
+      .update({ name: 'Demo Corp', country: 'US', address: null, logo: null, show_on_landing: false })
+      .eq('id', orgId);
+    if (orgRestoreErr) console.error(`[demo-reset] Failed to restore the organization: ${orgRestoreErr.message}`);
+
+    // Settings that are not seeded in step 8 go back to the app defaults.
+    const { error: extraErr } = await supabase
+      .from('settings')
+      .delete()
+      .eq('organization_id', orgId)
+      .not('key', 'in', '(app_config,departments,designations,leave_policy,holidays,onboarding_status)');
+    if (extraErr) console.error(`[demo-reset] Failed to remove extra settings: ${extraErr.message}`);
+
+    // ── Step 2c: Delete visitors' check-in photos ────────────────────────────
+    // Paths come from the record ids. The selfie column is written by the browser. The audit log
+    // also lists check-ins that earlier resets deleted without their photos, so it is cleared
+    // (step 12) only when this step succeeded.
+    let photosDeleted = true;
+    const deletePhotos = async (ids: string[]) => {
+      if (ids.length === 0) return;
+      const { error } = await supabase.storage
+        .from('selfies')
+        .remove([...new Set(ids)].map((id) => `${id}/selfie.webp`));
+      if (error) {
+        photosDeleted = false;
+        console.error(`[demo-reset] Failed to delete photos: ${error.message}`);
+      }
+    };
+    for (let from = 0; ; from += 500) {
+      const { data: records, error } = await supabase
+        .from('attendance')
+        .select('id')
+        .eq('organization_id', orgId)
+        .order('id')
+        .range(from, from + 499);
+      if (error) {
+        photosDeleted = false;
+        console.error(`[demo-reset] Failed to list check-ins: ${error.message}`);
+        break;
+      }
+      await deletePhotos((records ?? []).map((r: { id: string }) => r.id));
+      if (!records || records.length < 500) break;
+    }
+    for (let from = 0; ; from += 500) {
+      const { data: entries, error } = await supabase
+        .from('audit_logs')
+        .select('record_id')
+        .eq('organization_id', orgId)
+        .eq('table_name', 'attendance')
+        .order('id')
+        .range(from, from + 499);
+      if (error) {
+        photosDeleted = false;
+        console.error(`[demo-reset] Failed to list old check-ins: ${error.message}`);
+        break;
+      }
+      await deletePhotos((entries ?? []).map((r: { record_id: string }) => r.record_id));
+      if (!entries || entries.length < 500) break;
+    }
+
     // ── Step 3: Wipe existing demo data (FK-safe order) ──────────────────────
     const tables = [
       'performance_reviews',
@@ -212,7 +309,6 @@ Deno.serve(async (req: Request) => {
     }
 
     const adminProfile = profiles.find(p => p.role === 'ADMIN') || profiles[0];
-    const otherProfiles = profiles.filter(p => p.id !== adminProfile.id);
 
     // ── Step 5: Re-seed attendance (last 30 days) ────────────────────────────
     const attendanceRows: Record<string, unknown>[] = [];
@@ -395,53 +491,54 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // ── Step 9: Ensure teams exist ────────────────────────────────────────────
-    const { data: existingTeams } = await supabase
+    // ── Step 9: Re-seed teams ─────────────────────────────────────────────────
+    // The old rows go only after the new ones exist, so a failed seed leaves the demo usable.
+    const { data: newTeams, error: teamErr } = await supabase
       .from('teams')
-      .select('id')
-      .eq('organization_id', orgId);
+      .insert([
+        { organization_id: orgId, name: 'Engineering', department: 'Engineering' },
+        { organization_id: orgId, name: 'Marketing', department: 'Marketing' },
+      ])
+      .select('id, name');
+    if (teamErr || !newTeams) {
+      console.error(`[demo-reset] Teams seed failed: ${teamErr?.message}`);
+    } else {
+      const { error: oldTeamErr } = await supabase
+        .from('teams')
+        .delete()
+        .eq('organization_id', orgId)
+        .not('id', 'in', `(${newTeams.map((t: { id: string }) => t.id).join(',')})`);
+      if (oldTeamErr) console.error(`[demo-reset] Failed to remove old teams: ${oldTeamErr.message}`);
 
-    if (!existingTeams || existingTeams.length === 0) {
-      const teamRows = [
-        { organization_id: orgId, name: 'Engineering', description: 'Software engineering and product development' },
-        { organization_id: orgId, name: 'Marketing', description: 'Brand, content, and growth marketing' },
-      ];
-
-      const teamInsert = await supabase.from('teams').insert(teamRows).select('id');
-      if (teamInsert.error) {
-        console.error(`[demo-reset] Teams seed failed: ${teamInsert.error.message}`);
-      } else {
-        console.log(`[demo-reset] Inserted ${teamInsert.data.length} teams`);
-
-        // Assign profiles to teams
-        if (teamInsert.data.length >= 2 && otherProfiles.length >= 2) {
-          await supabase.from('profiles').update({ team_id: teamInsert.data[0].id }).eq('id', otherProfiles[0].id);
-          await supabase.from('profiles').update({ team_id: teamInsert.data[1].id }).eq('id', otherProfiles[1].id);
-        }
+      for (const [role, team] of [['MANAGER', 'Engineering'], ['EMPLOYEE', 'Marketing']]) {
+        const member = profiles.find(p => p.role === role);
+        const teamId = newTeams.find((t: { name: string }) => t.name === team)?.id;
+        if (member && teamId) await supabase.from('profiles').update({ team_id: teamId }).eq('id', member.id);
       }
     }
 
-    // ── Step 10: Ensure default shift exists ──────────────────────────────────
-    const { data: existingShifts } = await supabase
+    // ── Step 10: Re-seed the default shift ────────────────────────────────────
+    const { data: newShift, error: shiftErr } = await supabase
       .from('shifts')
-      .select('id')
-      .eq('organization_id', orgId);
-
-    if (!existingShifts || existingShifts.length === 0) {
-      const { error: shiftErr } = await supabase.from('shifts').insert({
+      .insert({
         organization_id: orgId,
         name: 'Default Shift',
         start_time: '09:00',
         end_time: '18:00',
-        work_days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+        working_days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
         is_default: true,
-      });
-
-      if (shiftErr) {
-        console.error(`[demo-reset] Shift seed failed: ${shiftErr.message}`);
-      } else {
-        console.log('[demo-reset] Inserted default shift');
-      }
+      })
+      .select('id')
+      .single();
+    if (shiftErr || !newShift) {
+      console.error(`[demo-reset] Shift seed failed: ${shiftErr?.message}`);
+    } else {
+      const { error: oldShiftErr } = await supabase
+        .from('shifts')
+        .delete()
+        .eq('organization_id', orgId)
+        .neq('id', newShift.id);
+      if (oldShiftErr) console.error(`[demo-reset] Failed to remove old shifts: ${oldShiftErr.message}`);
     }
 
     // ── Step 11: Update reset timestamp ──────────────────────────────────────
@@ -449,6 +546,18 @@ Deno.serve(async (req: Request) => {
       .from('organizations')
       .update({ demo_reset_at: new Date().toISOString() })
       .eq('id', orgId);
+
+    // ── Step 12: Clear the audit log ─────────────────────────────────────────
+    // Last, because every step above is audited too, and deleted check-ins are kept there with
+    // their location.
+    if (!photosDeleted) {
+      throw new Error('Old check-in photos could not all be deleted, so the audit log was kept');
+    }
+    const { error: auditErr } = await supabase
+      .from('audit_logs')
+      .delete()
+      .eq('organization_id', orgId);
+    if (auditErr) throw new Error(`Failed to clear the audit log: ${auditErr.message}`);
 
     console.log('[demo-reset] ✅ Demo reset complete');
     return jsonResponse(200, {

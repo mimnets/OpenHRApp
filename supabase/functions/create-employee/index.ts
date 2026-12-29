@@ -3,6 +3,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { denyBlockedCaller, denyRoleAssignment } from '../_shared/employeeAccess.ts';
+import { claimEmailEvent, releaseEmailEvent } from '../_shared/emailSafety.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -49,6 +50,17 @@ Deno.serve(async (req: Request) => {
   const blocked = await denyBlockedCaller(adminClient, callerProfile);
   if (blocked) return jsonError(blocked.status, blocked.message);
 
+  // Anyone can use the public demo, and a new account would block its email address for good.
+  if (callerProfile.organization_id) {
+    const { data: org, error: orgErr } = await adminClient
+      .from('organizations')
+      .select('is_demo')
+      .eq('id', callerProfile.organization_id)
+      .maybeSingle();
+    if (orgErr || !org) return jsonError(500, 'Could not check your organization. Please try again.');
+    if (org.is_demo) return jsonError(403, 'Adding employees is turned off in the live demo.');
+  }
+
   try {
     const formData = await req.formData();
     const email       = formData.get('email')?.toString()?.trim().toLowerCase() ?? '';
@@ -81,6 +93,27 @@ Deno.serve(async (req: Request) => {
       return jsonError(403, 'Your account does not belong to an organization');
     }
 
+    // Limits per organization. New accounts are limited because each one takes an email address.
+    // Failures are limited further, because a failure can show that an address has an account
+    // elsewhere. Every attempt counts as both until the outcome is known.
+    const limit = { organizationId: orgId, callerId: caller.id, perOrganization: true };
+    const failure = await claimEmailEvent(adminClient, {
+      ...limit, kind: 'create-employee-failed', id: crypto.randomUUID(), maxPerHour: 10,
+    });
+    if (failure.result === 'limited') {
+      return jsonError(429, 'Too many failed attempts. Please try again in an hour.');
+    }
+    if (failure.result !== 'ok') return jsonError(500, 'Could not start. Please try again.');
+    const creation = await claimEmailEvent(adminClient, {
+      ...limit, kind: 'create-employee', id: crypto.randomUUID(), maxPerHour: 100,
+    });
+    if (creation.result !== 'ok') {
+      await releaseEmailEvent(adminClient, failure.key);
+      return creation.result === 'limited'
+        ? jsonError(429, 'Your organization added 100 employees in the last hour. Please try again later.')
+        : jsonError(500, 'Could not start. Please try again.');
+    }
+
     // Create auth user
     const { data: authData, error: createErr } = await adminClient.auth.admin.createUser({
       email,
@@ -90,11 +123,15 @@ Deno.serve(async (req: Request) => {
     });
 
     if (createErr || !authData.user) {
-      return jsonError(400, 'Failed to create user: ' + createErr?.message);
+      console.error('[CREATE-EMPLOYEE] createUser failed:', createErr?.message);
+      await releaseEmailEvent(adminClient, creation.key);
+      if (createErr?.code === 'weak_password') return jsonError(400, createErr.message);
+      const { data: colleague } = await adminClient
+        .from('profiles').select('id').eq('email', email).eq('organization_id', orgId).limit(1).maybeSingle();
+      return jsonError(400, colleague
+        ? 'An employee with this email address already exists in your organization.'
+        : 'Could not create this account. Check the email address or use a different one.');
     }
-
-    // admin.createUser does NOT auto-send verification email — trigger it explicitly
-    await adminClient.auth.resend({ type: 'signup', email });
 
     const userId = authData.user.id;
 
@@ -137,8 +174,19 @@ Deno.serve(async (req: Request) => {
     if (profileInsertErr) {
       // Rollback auth user
       await adminClient.auth.admin.deleteUser(userId);
+      await releaseEmailEvent(adminClient, creation.key);
       return jsonError(400, 'Failed to create profile: ' + profileInsertErr.message);
     }
+    await releaseEmailEvent(adminClient, failure.key);
+
+    // admin.createUser does NOT auto-send verification email — trigger it explicitly, and only
+    // now that the account is complete. Deleting and re-creating it must not mail without limit.
+    const mail = await claimEmailEvent(adminClient, {
+      kind: `verify-mail:${email}`, id: crypto.randomUUID(),
+      organizationId: orgId, callerId: caller.id, maxPerHour: 3,
+    });
+    if (mail.result === 'ok') await adminClient.auth.resend({ type: 'signup', email });
+    else console.warn(`[CREATE-EMPLOYEE] Verification mail not sent: ${mail.result}`);
 
     return new Response(
       JSON.stringify({ success: true, userId }),
