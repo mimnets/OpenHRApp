@@ -81,6 +81,7 @@ Deno.serve(async (req: Request) => {
     let totalStorageDeleted = 0;
     let hasMore = true;
     let page = 0;
+    let kept = 0; // records whose photo could not be deleted keep their path for the next run
     const pageSize = 500;
 
     while (hasMore) {
@@ -90,7 +91,7 @@ Deno.serve(async (req: Request) => {
         .lt('date', cutoffStr)
         .not('selfie', 'is', null)
         .order('date', { ascending: true })
-        .range(page * pageSize, (page + 1) * pageSize - 1);
+        .range(kept, kept + pageSize - 1);
 
       if (fetchError) {
         console.error('[cron-selfie-storage-cleanup] Fetch error:', fetchError);
@@ -107,11 +108,15 @@ Deno.serve(async (req: Request) => {
       // ── Collect unique selfie paths ────────────────────────────────────
       const paths: string[] = [];
       const recordIds: string[] = [];
+      const recordOfPath = new Map<string, string>();
+      const failedIds = new Set<string>();
 
       for (const r of records) {
         if (r.selfie && typeof r.selfie === 'string' && r.selfie.trim()) {
-          if (isOwnSelfiePath(r.id, r.selfie)) paths.push(r.selfie.trim());
-          else console.warn(`[cron-selfie-storage-cleanup] Record ${r.id} points to another record's photo, which was kept`);
+          if (isOwnSelfiePath(r.id, r.selfie)) {
+            paths.push(r.selfie.trim());
+            recordOfPath.set(r.selfie.trim(), r.id);
+          } else console.warn(`[cron-selfie-storage-cleanup] Record ${r.id} points to another record's photo, which was kept`);
           recordIds.push(r.id);
         }
       }
@@ -130,6 +135,7 @@ Deno.serve(async (req: Request) => {
             if (delError) {
               console.error(`[cron-selfie-storage-cleanup] Storage delete error (chunk ${i}):`, delError.message);
               totalErrors += chunk.length;
+              chunk.forEach(path => failedIds.add(recordOfPath.get(path)!));
             } else {
               const deleted = delResult?.filter(d => d.error == null).length ?? chunk.length;
               totalStorageDeleted += deleted;
@@ -141,14 +147,17 @@ Deno.serve(async (req: Request) => {
           } catch (e: any) {
             console.error(`[cron-selfie-storage-cleanup] Storage delete exception (chunk ${i}):`, e?.message || e);
             totalErrors += chunk.length;
+            chunk.forEach(path => failedIds.add(recordOfPath.get(path)!));
           }
         }
       }
 
       // ── Null the selfie column in DB ────────────────────────────────────
-      if (recordIds.length > 0) {
-        for (let i = 0; i < recordIds.length; i += 100) {
-          const idChunk = recordIds.slice(i, i + 100);
+      const cleanedIds = recordIds.filter(id => !failedIds.has(id));
+      kept += records.length - cleanedIds.length;
+      if (cleanedIds.length > 0) {
+        for (let i = 0; i < cleanedIds.length; i += 100) {
+          const idChunk = cleanedIds.slice(i, i + 100);
           try {
             const { error: updateError } = await admin
               .from('attendance')
@@ -158,12 +167,14 @@ Deno.serve(async (req: Request) => {
             if (updateError) {
               console.error('[cron-selfie-storage-cleanup] DB update error:', updateError.message);
               totalErrors += idChunk.length;
+              kept += idChunk.length;
             } else {
               totalCleaned += idChunk.length;
             }
           } catch (e: any) {
             console.error('[cron-selfie-storage-cleanup] DB update exception:', e?.message || e);
             totalErrors += idChunk.length;
+            kept += idChunk.length;
           }
         }
       }

@@ -84,3 +84,9 @@ export async function denyBlockedCaller(
   }
   return null;
 }
+
+/**
+ * Client options for writes that a signed-in person asked for. The audit trail reads this header
+ * and names that person (migration 0063). The database trusts it only from the service role.
+ */
+export const actingFor = (callerId: string) => ({ global: { headers: { 'x-actor-id': callerId } } });

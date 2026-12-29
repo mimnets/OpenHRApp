@@ -3,7 +3,7 @@
 // confirms the email in auth (so they can log in) and flips profiles.verified.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { denyBlockedCaller, denyTargetAccess } from '../_shared/employeeAccess.ts';
+import { actingFor, denyBlockedCaller, denyTargetAccess } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -37,7 +37,7 @@ Deno.serve(async (req: Request) => {
     const { data: { user: caller }, error: authErr } = await anonClient.auth.getUser();
     if (authErr || !caller) return jsonError(401, 'Invalid token');
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, actingFor(caller.id));
 
     // Fetch caller's profile to verify role + org
     const { data: callerProfile, error: profileErr } = await adminClient

@@ -12,6 +12,7 @@ import { User, Employee, Attendance, LeaveRequest, AppConfig, Holiday, Shift, Em
 import { consolidateAttendance, getDateRangeFromPreset, calculateEmployeeSummaries } from '../utils/attendanceUtils';
 import HelpButton from '../components/onboarding/HelpButton';
 import { useToast } from '../context/ToastContext';
+import { csvCell, csvLink } from '../utils/csv';
 
 
 const getScaledLogoDims = (dataUrl: string, maxSize: number): Promise<{ w: number; h: number }> =>
@@ -373,10 +374,9 @@ const Reports: React.FC<ReportsProps> = ({ user }) => {
     setTimeout(() => {
       const cleanData = getCleanReportData();
       const headers = Object.keys(cleanData[0]).join(",");
-      const rows = cleanData.map(obj => Object.values(obj).map(val => `"${String(val).replace(/"/g, '""')}"`).join(","));
-      const csvContent = "data:text/csv;charset=utf-8,\uFEFF" + headers + "\n" + rows.join("\n");
+      const rows = cleanData.map(obj => Object.values(obj).map(csvCell).join(","));
       const link = document.createElement("a");
-      link.setAttribute("href", encodeURI(csvContent));
+      link.setAttribute("href", csvLink(headers + "\n" + rows.join("\n")));
       link.setAttribute("download", `OpenHRApp_${reportType}_Export.csv`);
       document.body.appendChild(link);
       link.click();
@@ -509,10 +509,9 @@ const Reports: React.FC<ReportsProps> = ({ user }) => {
         s.employeeId, s.employeeName, s.department, s.designation,
         s.totalWorkingDays, s.presentDays, s.absentDays, s.lateDays,
         s.leaveDays, s.halfDays, `${s.attendancePercentage}%`
-      ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
-      const csvContent = 'data:text/csv;charset=utf-8,﻿' + headers.join(',') + '\n' + rows.join('\n');
+      ].map(csvCell).join(','));
       const link = document.createElement('a');
-      link.setAttribute('href', encodeURI(csvContent));
+      link.setAttribute('href', csvLink(headers.join(',') + '\n' + rows.join('\n')));
       link.setAttribute('download', `OpenHRApp_Employee_Summary_${startDate}_to_${endDate}.csv`);
       document.body.appendChild(link);
       link.click();

@@ -9,14 +9,9 @@
 // previewOnly=true → recipient count only, no send, no broadcasts row.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { isPushEndpoint, sendWebPush, type PushSubscription } from '../_shared/webPush.ts';
 
-interface PushSubscription {
-  id?: string;
-  user_id: string;
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-}
+const PARALLEL_SENDS = 20;
 
 interface RequestBody {
   title?: string;
@@ -39,88 +34,6 @@ function jsonResponse(status: number, body: unknown) {
     status,
     headers: { 'Content-Type': 'application/json', ...corsHeaders },
   });
-}
-
-async function sendWebPush(
-  sub: PushSubscription,
-  payload: { title: string; body: string; url?: string; icon?: string; tag?: string },
-  vapidPublicKey: string,
-  vapidPrivateKey: string,
-  vapidSubject: string,
-): Promise<{ ok: boolean; status: number }> {
-  const audience = new URL(sub.endpoint).origin;
-  const expiry = Math.floor(Date.now() / 1000) + 12 * 3600;
-
-  const header = btoa(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))
-    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  const claims = btoa(JSON.stringify({ aud: audience, exp: expiry, sub: vapidSubject }))
-    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-
-  const signingInput = `${header}.${claims}`;
-
-  // Decode public key (65 bytes: 0x04 || X(32) || Y(32))
-  const pubBytes = Uint8Array.from(
-    atob(vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/')),
-    (c) => c.charCodeAt(0),
-  );
-  const xBytes = pubBytes.slice(1, 33);
-  const yBytes = pubBytes.slice(33, 65);
-  const toB64Url = (b: Uint8Array) =>
-    btoa(String.fromCharCode(...b))
-      .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  const jwk: JsonWebKey = {
-    kty: 'EC',
-    crv: 'P-256',
-    x: toB64Url(xBytes),
-    y: toB64Url(yBytes),
-    d: vapidPrivateKey.replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_'),
-    ext: true,
-  };
-  const cryptoKey = await crypto.subtle.importKey(
-    'jwk',
-    jwk,
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    false,
-    ['sign'],
-  );
-  const sigBytes = await crypto.subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' },
-    cryptoKey,
-    new TextEncoder().encode(signingInput),
-  );
-  const sig = btoa(String.fromCharCode(...new Uint8Array(sigBytes)))
-    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-
-  const jwt = `${signingInput}.${sig}`;
-
-  // Encode payload as JSON — matches what the SW push handler (sw.ts)
-  // expects: { title, body, url, icon, tag }.
-  const pushPayload = {
-    title: payload.title,
-    body: payload.body,
-    url: payload.url ?? '/dashboard',
-    icon: payload.icon ?? '/img/icon-192.png',
-    tag: payload.tag ?? 'openhr-broadcast',
-  };
-  const payloadBytes = new TextEncoder().encode(JSON.stringify(pushPayload));
-
-  try {
-    const response = await fetch(sub.endpoint, {
-      method: 'POST',
-      headers: {
-        'Authorization': `vapid t=${jwt},k=${vapidPublicKey}`,
-        'Content-Type': 'application/json',
-        'TTL': '86400',
-      },
-      body: payloadBytes,
-    });
-    const text = await response.text();
-    console.log(`[push-send] status=${response.status} endpoint=${sub.endpoint.slice(0, 60)} body=${text.slice(0, 200)}`);
-    return { ok: response.ok || response.status === 201, status: response.status };
-  } catch (e) {
-    console.error(`[push-send] throw`, e);
-    return { ok: false, status: 0 };
-  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -232,6 +145,8 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // Users store these addresses themselves, so only real push services are contacted.
+  subs = subs.filter(sub => isPushEndpoint(sub.endpoint));
   const recipientCount = subs.length;
 
   if (previewOnly) {
@@ -257,18 +172,20 @@ Deno.serve(async (req: Request) => {
   let failedCount = 0;
   let staleCleaned = 0;
 
-  for (const sub of subs) {
-    const result = await sendWebPush(sub, payload, vapidPublicKey, vapidPrivateKey, vapidSubject);
-    if (result.ok) {
-      deliveredCount++;
-    } else {
+  for (let i = 0; i < subs.length; i += PARALLEL_SENDS) {
+    await Promise.all(subs.slice(i, i + PARALLEL_SENDS).map(async (sub) => {
+      const result = await sendWebPush(sub, payload, vapidPublicKey, vapidPrivateKey, vapidSubject);
+      if (result.ok) {
+        deliveredCount++;
+        return;
+      }
       failedCount++;
       // Only delete subscription if push service says it's gone (404/410)
       if (result.status === 404 || result.status === 410) {
         await admin.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
         staleCleaned++;
       }
-    }
+    }));
   }
 
   const { data: broadcastRow } = await admin

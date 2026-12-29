@@ -69,6 +69,8 @@ const db = vi.hoisted(() => ({
   deleteUser: vi.fn(),
   upsert: vi.fn(),
   update: vi.fn(),
+  audit: [] as unknown[],
+  headers: undefined as Record<string, string> | undefined,
 }));
 
 vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
@@ -100,14 +102,21 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
     insert: async (row: Record<string, string>) => { db.events.push(row); return { error: null }; },
     delete: () => ({ eq: async (_c: string, key: string) => { db.events = db.events.filter(e => e.event_key !== key); } }),
   };
+  // The audit entry that delete-employee completes: update().in().eq().eq().is()
+  const auditLogs = {
+    update: (values: unknown) => {
+      const q: any = { in: () => q, eq: () => q, is: async () => { db.audit.push(values); return { error: null }; } };
+      return q;
+    },
+  };
   return {
-    createClient: () => ({
+    createClient: (_url: string, _key: string, options?: any) => { db.headers = options?.global?.headers; return ({
       auth: {
         getUser: async () => ({ data: { user: { id: db.callerId } }, error: null }),
         resend: db.resend,
         admin: { createUser: db.createUser, deleteUser: db.deleteUser },
       },
-      from: (table: string) => table === 'email_events' ? events : table === 'organizations' ? {
+      from: (table: string) => table === 'email_events' ? events : table === 'audit_logs' ? auditLogs : table === 'organizations' ? {
         select: () => ({ eq: () => ({ maybeSingle: async () => ({
           data: db.orgStatus ? { subscription_status: db.orgStatus, is_demo: db.isDemo } : null, error: null,
         }) }) }),
@@ -116,7 +125,7 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
         upsert: db.upsert,
         update: (values: unknown) => ({ eq: async (_c: string, id: string) => db.update(id, values) }),
       }),
-    }),
+    }); },
   };
 });
 
@@ -150,6 +159,7 @@ describe('employee Edge Functions', () => {
     db.orgStatus = 'ACTIVE';
     db.isDemo = false;
     db.events = [];
+    db.audit = [];
     db.createUser.mockResolvedValue({ data: { user: { id: 'new' } }, error: null });
     db.deleteUser.mockResolvedValue({ error: null });
     db.upsert.mockResolvedValue({ error: null });
@@ -167,6 +177,14 @@ describe('employee Edge Functions', () => {
     } as unknown as Request;
     return (await load('create-employee'))(req);
   };
+
+  it.each(['delete-employee', 'admin-offboard-employee', 'admin-verify-employee'])('%s tells the audit trail who asked', async name => {
+    db.profiles = [person('caller', 'HR'), person('target', 'EMPLOYEE')];
+    expect((await (await load(name))(post({ userId: 'target' }))).status).toBe(200);
+    expect(db.headers).toEqual({ 'x-actor-id': 'caller' });
+    expect(db.audit).toEqual(name === 'delete-employee'
+      ? [{ actor_id: 'caller', actor_role: 'HR', actor_org_id: ORG }] : []);
+  });
 
   it.each([['ADMIN', 'super_admin'], ['HR', 'ADMIN']])(
     'create-employee: %s cannot create %s, and no login is left behind', async (caller, role) => {

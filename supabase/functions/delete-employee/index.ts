@@ -6,7 +6,7 @@
 // only removes the profiles row and leaves the auth.users record orphaned.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { denyBlockedCaller, denyTargetAccess } from '../_shared/employeeAccess.ts';
+import { actingFor, denyBlockedCaller, denyTargetAccess } from '../_shared/employeeAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -40,7 +40,7 @@ Deno.serve(async (req: Request) => {
     const { data: { user: caller }, error: authErr } = await anonClient.auth.getUser();
     if (authErr || !caller) return jsonError(401, 'Invalid token');
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, actingFor(caller.id));
 
     // Fetch caller's profile to verify role + org
     const { data: callerProfile, error: profileErr } = await adminClient
@@ -104,6 +104,16 @@ Deno.serve(async (req: Request) => {
       console.error('[DELETE-EMPLOYEE] Failed to delete auth user:', deleteErr);
       return jsonError(400, 'Failed to delete user: ' + deleteErr.message);
     }
+
+    // The auth server deletes the rows, so the audit trail could not see who asked for it.
+    const { error: auditErr } = await adminClient
+      .from('audit_logs')
+      .update({ actor_id: caller.id, actor_role: callerProfile.role, actor_org_id: callerProfile.organization_id })
+      .in('table_name', ['profiles', 'profile_private'])
+      .eq('record_id', userId)
+      .eq('action', 'DELETE')
+      .is('actor_id', null);
+    if (auditErr) console.error('[DELETE-EMPLOYEE] Audit entry has no actor:', auditErr.message);
 
     return new Response(
       JSON.stringify({ success: true, userId }),

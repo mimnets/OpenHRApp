@@ -2,7 +2,7 @@
 // Requires ADMIN or HR caller. Uses service role to create auth.users + profile.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { denyBlockedCaller, denyRoleAssignment } from '../_shared/employeeAccess.ts';
+import { actingFor, denyBlockedCaller, denyRoleAssignment } from '../_shared/employeeAccess.ts';
 import { claimEmailEvent, releaseEmailEvent } from '../_shared/emailSafety.ts';
 
 const corsHeaders = {
@@ -34,6 +34,7 @@ Deno.serve(async (req: Request) => {
   const adminClient = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    actingFor(caller.id),
   );
 
   // Fetch caller's profile to verify role + org

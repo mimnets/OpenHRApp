@@ -36,6 +36,9 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Stronger checks for attendance, leave and performance reviews: the server now checks dates, late status, leave days, approval steps and review summaries itself.' },
       { type: 'improvement', description: 'Leave requests that no manager has reviewed now show "No Manager Review" to HR instead of "Manager Approved".' },
       { type: 'improvement', description: 'Changes to performance reviews are now recorded in the audit log.' },
+      { type: 'security', description: 'Stronger checks for push messages and AI reports.' },
+      { type: 'improvement', description: 'The audit log now names the Admin or HR user who created, verified, offboarded or deleted an employee.' },
+      { type: 'fix', description: 'CSV exports are safer to open in spreadsheet programs, and a # sign in a remark no longer cuts the file short.' },
     ],
   },
   {

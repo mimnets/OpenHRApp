@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 type Row = Record<string, any>;
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, removed: [] as string[], broken: '', n: 0 }));
+const db = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, removed: [] as string[], broken: '', storageError: '', n: 0 }));
 
 vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
   const from = (table: string) => {
@@ -58,7 +58,7 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
     createClient: () => ({
       from,
       auth: { admin: { listUsers: async () => ({ data: { users: [] } }) } },
-      storage: { from: () => ({ remove: async (paths: string[]) => { db.removed.push(...paths); return { data: paths.map(() => ({})), error: null }; } }) },
+      storage: { from: () => ({ remove: async (paths: string[]) => { if (db.storageError) return { data: null, error: { message: db.storageError } }; db.removed.push(...paths); return { data: paths.map(() => ({})), error: null }; } }) },
     }),
   };
 });
@@ -79,7 +79,7 @@ const config = { autoAbsentEnabled: true, autoAbsentTime: '23:55', dailyReportEn
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T23:55:00Z') });
   for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
-  Object.assign(db, { removed: [], broken: '', n: 0 });
+  Object.assign(db, { removed: [], broken: '', storageError: '', n: 0 });
   db.tables = {
     organizations: [{ id: 'bad', name: 'Bad' }, { id: 'good', name: 'Good' }],
     profiles: [{ id: 'emp', name: 'Emp', organization_id: 'good', role: 'EMPLOYEE', status: 'ACTIVE' }],
@@ -267,4 +267,18 @@ it('both copies of the selfie path rule are the same', async () => {
   const fs = await import('node:fs');
   const server = fs.readFileSync('supabase/functions/_shared/selfiePath.ts', 'utf8');
   expect(server.slice(server.indexOf('\n') + 1)).toBe(fs.readFileSync('src/utils/selfiePath.ts', 'utf8'));
+});
+
+it('the selfie cleanup handles more records than one batch', async () => {
+  db.tables.attendance = Array.from({ length: 1200 }, (_, i) => ({ id: `r${i}`, organization_id: 'good', date: '2026-01-01', selfie: `r${i}/selfie.webp` }));
+  await run('cron-selfie-storage-cleanup');
+  expect(db.removed).toHaveLength(1200);
+  expect(db.tables.attendance.every(r => r.selfie === null)).toBe(true);
+});
+
+it('the selfie cleanup keeps the path of a photo that could not be deleted', async () => {
+  db.tables.attendance = [{ id: 'r1', organization_id: 'good', date: '2026-01-01', selfie: 'r1/selfie.webp' }];
+  db.storageError = 'storage is down';
+  await run('cron-selfie-storage-cleanup');
+  expect(db.tables.attendance[0].selfie).toBe('r1/selfie.webp');
 });
