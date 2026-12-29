@@ -27,6 +27,14 @@ function daysAgo(days: number): string {
   return d.toISOString();
 }
 
+// A time of day in the demo's own time zone (see app_config below), as a timestamp.
+const DEMO_TIMEZONE = 'America/New_York';
+function demoTime(date: string, minuteOfDay: number): string {
+  const utc = new Date(`${date}T00:00:00Z`).getTime() + minuteOfDay * 60_000;
+  const local = new Date(new Date(utc).toLocaleString('en-US', { timeZone: DEMO_TIMEZONE }) + ' UTC').getTime();
+  return new Date(utc + (utc - local)).toISOString();
+}
+
 // ── Demo user definitions ────────────────────────────────────────────────────
 
 const DEMO_USERS = [
@@ -301,7 +309,7 @@ Deno.serve(async (req: Request) => {
     // ── Step 4: Get demo user IDs for data seeding ───────────────────────────
     const { data: profiles } = await supabase
       .from('profiles')
-      .select('id, role, employee_id')
+      .select('id, name, role')
       .eq('organization_id', orgId);
 
     if (!profiles || profiles.length === 0) {
@@ -310,89 +318,97 @@ Deno.serve(async (req: Request) => {
 
     const adminProfile = profiles.find(p => p.role === 'ADMIN') || profiles[0];
 
-    // ── Step 5: Re-seed attendance (last 30 days) ────────────────────────────
-    const attendanceRows: Record<string, unknown>[] = [];
-    const statuses = ['PRESENT', 'PRESENT', 'PRESENT', 'PRESENT', 'PRESENT', 'PRESENT', 'PRESENT', 'PRESENT', 'LATE', 'ABSENT']; // ~80% present, 10% late, 10% absent
-
-    for (const profile of profiles) {
-      for (let days = 30; days >= 0; days--) {
-        const date = daysAgo(days);
-        const dayOfWeek = new Date(date).getUTCDay();
-        // Skip weekends (Saturday=6, Sunday=0)
-        if (dayOfWeek === 0 || dayOfWeek === 6) continue;
-
-        const status = statuses[Math.floor(Math.random() * statuses.length)];
-        const checkInHour = status === 'LATE' ? 9 + Math.floor(Math.random() * 2) : 8 + Math.floor(Math.random() * 1);
-        const checkInMinute = Math.floor(Math.random() * 30);
-        const checkInTime = `${String(checkInHour).padStart(2, '0')}:${String(checkInMinute).padStart(2, '0')}:00`;
-
-        let checkOutTime: string | null = null;
-        if (status !== 'ABSENT') {
-          const checkOutHour = 17 + Math.floor(Math.random() * 2);
-          const checkOutMinute = Math.floor(Math.random() * 60);
-          checkOutTime = `${String(checkOutHour).padStart(2, '0')}:${String(checkOutMinute).padStart(2, '0')}:00`;
-        }
-
-        attendanceRows.push({
-          organization_id: orgId,
-          employee_id: profile.employee_id,
-          date: date.split('T')[0],
-          check_in: status === 'ABSENT' ? null : `${checkInTime}`,
-          check_out: checkOutTime,
-          status,
-          note: status === 'LATE' ? 'Traffic delay' : status === 'ABSENT' ? 'Sick day' : null,
-          created: date,
-          updated: date,
-        });
-      }
-    }
-
-    if (attendanceRows.length > 0) {
-      const { error: attErr } = await supabase.from('attendance').insert(attendanceRows);
-      if (attErr) {
-        console.error(`[demo-reset] Attendance seed failed: ${attErr.message}`);
-      } else {
-        console.log(`[demo-reset] Inserted ${attendanceRows.length} attendance records`);
-      }
-    }
-
-    // ── Step 6: Re-seed leave requests ───────────────────────────────────────
+    // ── Step 5: Re-seed leave requests ───────────────────────────────────────
+    // Offsets in days from today, moved to the next weekday where needed.
+    const isWeekend = (day: Date) => day.getUTCDay() === 0 || day.getUTCDay() === 6;
+    const leavePlan = [
+      { offset: -24, days: 2, type: 'ANNUAL', reason: 'Family event', status: 'APPROVED' },
+      { offset: -13, days: 1, type: 'SICK', reason: 'Medical appointment', status: 'APPROVED' },
+      { offset: -6, days: 1, type: 'CASUAL', reason: 'Personal errand', status: 'REJECTED' },
+      { offset: 7, days: 2, type: 'ANNUAL', reason: 'Vacation', status: 'PENDING' },
+    ];
+    const managerProfile = profiles.find(p => p.role === 'MANAGER');
     const leaveRows: Record<string, unknown>[] = [];
-    const leaveTypes = ['ANNUAL', 'CASUAL', 'SICK'];
-    const leaveStatuses = ['APPROVED', 'APPROVED', 'APPROVED', 'PENDING', 'REJECTED'];
+    const daysOff = new Set<string>(); // "<profile id> <date>" of approved leave
 
     for (const profile of profiles) {
-      const numLeaves = 3 + Math.floor(Math.random() * 4); // 3-6 leaves per user
-      for (let i = 0; i < numLeaves; i++) {
-        const startDay = 5 + Math.floor(Math.random() * 25); // 5-30 days ago
-        const duration = 1 + Math.floor(Math.random() * 3); // 1-3 days
-        const startDate = daysAgo(startDay).split('T')[0];
-        const endDate = daysAgo(startDay - duration + 1).split('T')[0];
-        const leaveType = leaveTypes[Math.floor(Math.random() * leaveTypes.length)];
-        const leaveStatus = leaveStatuses[Math.floor(Math.random() * leaveStatuses.length)];
+      const managerId = profile.role === 'EMPLOYEE' ? managerProfile?.id ?? null : null;
+      for (const plan of leavePlan) {
+        let ago = -plan.offset;
+        const dates = () => Array.from({ length: plan.days }, (_, i) => daysAgo(ago - i));
+        while (dates().some(d => isWeekend(new Date(d)))) ago--;
+        const ymd = dates().map(d => d.split('T')[0]);
+        const applied = plan.status === 'PENDING' ? daysAgo(1) : daysAgo(ago + 5);
+        const decided = plan.status === 'PENDING' ? null : daysAgo(ago + 4);
+        if (plan.status === 'APPROVED') ymd.forEach(d => daysOff.add(`${profile.id} ${d}`));
 
         leaveRows.push({
           organization_id: orgId,
-          employee_id: profile.employee_id,
-          type: leaveType,
-          start_date: startDate,
-          end_date: endDate,
-          reason: `${leaveType} leave — ${['Personal errand', 'Family event', 'Medical appointment', 'Vacation', 'Rest day'][Math.floor(Math.random() * 5)]}`,
-          status: leaveStatus,
-          approved_by: leaveStatus === 'APPROVED' ? adminProfile.employee_id : null,
-          created: daysAgo(startDay),
-          updated: daysAgo(startDay),
+          employee_id: profile.id,
+          employee_name: profile.name,
+          line_manager_id: managerId,
+          applied_date: applied.split('T')[0],
+          start_date: ymd[0],
+          end_date: ymd[ymd.length - 1],
+          total_days: plan.days,
+          type: plan.type,
+          reason: plan.reason,
+          status: plan.status !== 'PENDING' ? plan.status : managerId ? 'PENDING_MANAGER' : 'PENDING_HR',
+          decided_by: decided && adminProfile.id,
+          decided_by_name: decided && adminProfile.name,
+          decided_at: decided,
+          created: applied,
+          updated: decided ?? applied,
         });
       }
     }
 
-    if (leaveRows.length > 0) {
-      const { error: leaveErr } = await supabase.from('leaves').insert(leaveRows);
-      if (leaveErr) {
-        console.error(`[demo-reset] Leave seed failed: ${leaveErr.message}`);
-      } else {
-        console.log(`[demo-reset] Inserted ${leaveRows.length} leave requests`);
+    const { error: leaveErr } = await supabase.from('leaves').insert(leaveRows);
+    if (leaveErr) {
+      console.error(`[demo-reset] Leave seed failed: ${leaveErr.message}`);
+    } else {
+      console.log(`[demo-reset] Inserted ${leaveRows.length} leave requests`);
+    }
+
+    // ── Step 6: Re-seed attendance (last 30 days) ────────────────────────────
+    // Today stays empty, so that visitors can check in themselves.
+    const attendanceRows: Record<string, unknown>[] = [];
+    const minutes = (from: number, spread: number) => from + Math.floor(Math.random() * spread);
+
+    for (const profile of profiles) {
+      for (let days = 30; days >= 1; days--) {
+        const day = daysAgo(days);
+        const date = day.split('T')[0];
+        if (isWeekend(new Date(day)) || daysOff.has(`${profile.id} ${date}`)) continue;
+
+        const roll = Math.random(); // 80% present, 10% late, 10% absent
+        const status = roll < 0.8 ? 'PRESENT' : roll < 0.9 ? 'LATE' : 'ABSENT';
+        const absent = status === 'ABSENT';
+        const checkIn = absent ? null : demoTime(date, status === 'LATE' ? minutes(9 * 60 + 20, 40) : minutes(8 * 60 + 30, 30));
+        const checkOut = absent ? null : demoTime(date, minutes(18 * 60, 45));
+
+        attendanceRows.push({
+          organization_id: orgId,
+          employee_id: profile.id,
+          employee_name: profile.name,
+          date,
+          check_in: checkIn,
+          check_out: checkOut,
+          status,
+          duty_type: absent ? null : 'OFFICE',
+          location: absent ? 'N/A' : 'Demo Corp Office',
+          remarks: status === 'LATE' ? 'Traffic delay' : absent ? 'No punch recorded' : '',
+          created: checkIn ?? day,
+          updated: checkOut ?? day,
+        });
       }
+    }
+
+    const { error: attErr } = await supabase.from('attendance').insert(attendanceRows);
+    if (attErr) {
+      console.error(`[demo-reset] Attendance seed failed: ${attErr.message}`);
+    } else {
+      console.log(`[demo-reset] Inserted ${attendanceRows.length} attendance records`);
     }
 
     // ── Step 7: Re-seed announcements ────────────────────────────────────────
@@ -432,7 +448,7 @@ Deno.serve(async (req: Request) => {
         value: JSON.stringify({
           companyName: 'Demo Corp',
           currency: 'USD',
-          timezone: 'America/New_York',
+          timezone: DEMO_TIMEZONE,
           dateFormat: 'MM/DD/YYYY',
           workingDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
           officeStartTime: '09:00',

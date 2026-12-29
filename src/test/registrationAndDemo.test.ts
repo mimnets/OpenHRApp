@@ -280,6 +280,28 @@ describe('demo-reset', () => {
     expect(db.tables.audit_logs.map(r => r.id)).toContain(1);
   });
 
+  it('seeds leave and attendance under the profile ids', async () => {
+    await reset();
+    const { leaves, attendance } = db.tables;
+    expect(leaves).not.toHaveLength(0);
+    for (const r of [...leaves, ...attendance]) {
+      expect(db.tables.profiles.some(p => p.id === r.employee_id && p.organization_id === 'demo')).toBe(true);
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    expect(attendance.every(r => r.date < today)).toBe(true);
+    // Nobody has a check-in on a day of approved leave.
+    const off = leaves.filter(l => l.status === 'APPROVED');
+    expect(attendance.some(r => off.some(l =>
+      l.employee_id === r.employee_id && l.start_date <= r.date && r.date <= l.end_date))).toBe(false);
+    // Office hours in New York, in winter and in summer time.
+    const present = attendance.filter(r => r.status === 'PRESENT');
+    expect(present.length).toBeGreaterThan(0);
+    for (const r of present) {
+      const time = new Date(r.check_in).toLocaleTimeString('en-GB', { timeZone: 'America/New_York' });
+      expect(time >= '08:30' && time < '09:00').toBe(true);
+    }
+  });
+
   it('replaces teams and shifts, only in the demo', async () => {
     await reset();
     expect(db.tables.teams.map(t => t.name ?? t.id)).toEqual(['t-other', 'Engineering', 'Marketing']);

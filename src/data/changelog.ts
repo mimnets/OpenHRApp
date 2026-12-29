@@ -23,6 +23,7 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Check-in photos are now tied more strictly to the attendance record they belong to.' },
       { type: 'security', description: 'Adding employees now has hourly limits per organization, and the verification email is sent only after the account is complete.' },
       { type: 'improvement', description: 'The live demo now restores its accounts, organization details, teams and shifts every night, and removes what visitors entered, including check-in photos. Adding employees is turned off in the demo.' },
+      { type: 'fix', description: 'The live demo shows sample attendance and leave requests again. The nightly reset could not create them before.' },
     ],
   },
   {
