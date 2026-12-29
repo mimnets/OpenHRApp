@@ -1,7 +1,8 @@
 import type { Employee, LeaveRequest } from '../types';
 
-// On-screen copy of the rule in supabase/migrations/0053. The database enforces it; this only
-// hides actions that it would refuse. Keep the two in step.
+// On-screen copy of the rule in supabase/migrations/0061. The database enforces it; this only
+// hides actions that it would refuse. Keep the two in step. The database also counts HR and Admins
+// who were removed in the last 7 days, which the screen does not know.
 
 function hasOtherApprover(userId: string, employees: Employee[]): boolean {
   return employees.some((e) => e.id !== userId && (e.role === 'ADMIN' || e.role === 'HR') && e.status !== 'INACTIVE');

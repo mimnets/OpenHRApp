@@ -33,6 +33,9 @@ export const changelog: ChangelogRelease[] = [
       { type: 'fix', description: 'The camera now starts on more phones: the app tries simpler camera settings when a phone refuses the first ones, and a photo from a slow phone is no longer lost.' },
       { type: 'fix', description: 'Location on check-in now uses GPS and network location at the same time, which helps phones that have only one of them, such as phones without Google services. It always ends after 40 seconds, so Check in without location becomes available even when the phone never answers.' },
       { type: 'improvement', description: 'The Help guide on the check-in screen now covers the camera, and has steps for Xiaomi, Huawei, Honor, Oppo, Realme, OnePlus and Vivo phones.' },
+      { type: 'security', description: 'Stronger checks for attendance, leave and performance reviews: the server now checks dates, late status, leave days, approval steps and review summaries itself.' },
+      { type: 'improvement', description: 'Leave requests that no manager has reviewed now show "No Manager Review" to HR instead of "Manager Approved".' },
+      { type: 'improvement', description: 'Changes to performance reviews are now recorded in the audit log.' },
     ],
   },
   {

@@ -132,7 +132,11 @@ export const HRLeaveModule: React.FC<Props> = ({ user, requests, onRefresh, read
                   <div>
                     <h4 className="font-semibold text-slate-900 uppercase tracking-tighter text-lg">{req.employeeName}</h4>
                     <div className="flex items-center gap-2 mt-1">
-                      <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-md text-[9px] font-semibold uppercase tracking-widest flex items-center gap-1"><ShieldCheck size={10} /> Manager Approved</span>
+                      {req.managerReviewed ? (
+                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-md text-[9px] font-semibold uppercase tracking-widest flex items-center gap-1"><ShieldCheck size={10} /> Manager Approved</span>
+                      ) : (
+                        <span className="px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md text-[9px] font-semibold uppercase tracking-widest">No Manager Review</span>
+                      )}
                       <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">{req.type}</span>
                     </div>
                   </div>
@@ -248,7 +252,7 @@ export const HRLeaveModule: React.FC<Props> = ({ user, requests, onRefresh, read
                     <div className="w-full h-px bg-slate-200"></div>
                     <div>
                       <p className="text-[10px] font-semibold text-emerald-500 uppercase tracking-widest">Manager's Evaluation</p>
-                      <p className="text-xs font-bold text-slate-700">"{showVerify.managerRemarks || "Approved without remarks"}"</p>
+                      <p className="text-xs font-bold text-slate-700">{showVerify.managerReviewed ? `"${showVerify.managerRemarks || 'Approved without remarks'}"` : 'No manager has reviewed this request'}</p>
                     </div>
                   </>
                 )}

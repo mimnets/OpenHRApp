@@ -9,6 +9,7 @@
 // HTTP call. This Edge Function fills that gap.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { isOwnSelfiePath } from '../_shared/selfiePath.ts';
 
 const SELFIE_BUCKET = 'selfies';
 const DEFAULT_RETENTION_DAYS = 30;
@@ -109,7 +110,8 @@ Deno.serve(async (req: Request) => {
 
       for (const r of records) {
         if (r.selfie && typeof r.selfie === 'string' && r.selfie.trim()) {
-          paths.push(r.selfie.trim());
+          if (isOwnSelfiePath(r.id, r.selfie)) paths.push(r.selfie.trim());
+          else console.warn(`[cron-selfie-storage-cleanup] Record ${r.id} points to another record's photo, which was kept`);
           recordIds.push(r.id);
         }
       }

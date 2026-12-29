@@ -22,6 +22,8 @@ const mapLeave = (r: any): LeaveRequest => ({
   reason: r.reason || '',
   status: (r.status || 'PENDING_MANAGER').toString().trim().toUpperCase() as any,
   managerRemarks: r.manager_remarks || '',
+  // The database keeps this empty until a manager acts (migration 0061).
+  managerReviewed: r.manager_remarks != null,
   approverRemarks: r.approver_remarks || '',
   decidedBy: r.decided_by || undefined,
   decidedByName: r.decided_by_name || undefined,

@@ -280,11 +280,10 @@ export const attendanceService = {
             }
           }
 
-          if (urlMap.size > 0) {
-            result.forEach(r => {
-              if (r.selfie) r.selfie = urlMap.get(r.selfie) ?? r.selfie;
-            });
-          }
+          // Without a signed URL there is no picture. The stored text must never be used as an address.
+          result.forEach(r => {
+            if (r.selfie) r.selfie = urlMap.get(r.selfie) || undefined;
+          });
           if (signFailures > 0) {
             console.warn('[AttendanceService] Selfie sign failures:',
               signFailures, 'chunk(s) —', urlMap.size, 'of', paths.length, 'paths signed');

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Loader2, HardDrive, Trash2, Clock, AlertTriangle, CheckCircle2, RefreshCw, Camera } from 'lucide-react';
 import { supabase } from '../../services/supabase';
 import { organizationService } from '../../services/organization.service';
+import { isOwnSelfiePath } from '../../utils/selfiePath';
 
 interface StorageStats {
   totalAttendanceRecords: number;
@@ -124,7 +125,7 @@ const StorageManagement: React.FC<StorageManagementProps> = ({ onMessage }) => {
         // ── Step 1: Delete actual files from Supabase Storage ──────────
         const selfiePaths: string[] = [];
         for (const r of records) {
-          if (r.selfie && typeof r.selfie === 'string' && r.selfie.trim()) {
+          if (r.selfie && typeof r.selfie === 'string' && r.selfie.trim() && isOwnSelfiePath(r.id, r.selfie)) {
             selfiePaths.push(r.selfie.trim());
           }
         }

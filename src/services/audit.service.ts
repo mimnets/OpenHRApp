@@ -40,6 +40,7 @@ export interface AuditFilters {
 export const AUDITED_TABLES = [
   'leaves',
   'attendance',
+  'performance_reviews',
   'profiles',
   'organizations',
   'settings',

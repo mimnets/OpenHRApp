@@ -171,6 +171,7 @@ export interface LeaveRequest {
   appliedDate: string;
   approverRemarks?: string;
   managerRemarks?: string;
+  managerReviewed?: boolean;
   decidedBy?: string;
   decidedByName?: string;
   decidedAt?: string;

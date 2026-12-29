@@ -253,3 +253,18 @@ describe('holiday alert', () => {
     expect(db.tables.notifications).toHaveLength(0);
   });
 });
+
+it('the selfie cleanup keeps a photo that belongs to another record', async () => {
+  const a = '11111111-1111-4111-8111-111111111111', b = '22222222-2222-4222-8222-222222222222';
+  const row = (id: string, selfie: string) => ({ id, organization_id: 'good', date: '2026-01-01', selfie });
+  db.tables.attendance = [row(a, `${a}/selfie.webp`), row(b, `${a}/other.webp`), row('c', 'oldsystem123456/photo.jpg')];
+  await run('cron-selfie-storage-cleanup');
+  expect(db.removed.sort()).toEqual([`${a}/selfie.webp`, 'oldsystem123456/photo.jpg']);
+  expect(db.tables.attendance.every(r => r.selfie === null)).toBe(true);
+});
+
+it('both copies of the selfie path rule are the same', async () => {
+  const fs = await import('node:fs');
+  const server = fs.readFileSync('supabase/functions/_shared/selfiePath.ts', 'utf8');
+  expect(server.slice(server.indexOf('\n') + 1)).toBe(fs.readFileSync('src/utils/selfiePath.ts', 'utf8'));
+});
