@@ -1,6 +1,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { convertToWebP } from '../../utils/imageConvert';
+import { CAMERA_MESSAGES, getCameraFailure, openCamera } from '../../utils/openCamera';
 
 const blobToDataURL = (blob: Blob): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -31,14 +32,17 @@ const pickImageFile = (capture: 'user' | 'environment' | null): Promise<File | n
 
     input.onchange = () => finish(input.files?.[0] ?? null);
     input.oncancel = () => finish(null);
-    // Some browsers don't fire `cancel`; clean up after a delay if window regains focus with no file
-    const onFocus = () => {
-      setTimeout(() => {
-        if (!settled && !input.files?.length) finish(null);
-      }, 500);
-      window.removeEventListener('focus', onFocus);
-    };
-    window.addEventListener('focus', onFocus);
+    // Older browsers don't fire `cancel`; clean up after a delay if window regains focus with no file.
+    // Slow phones need seconds to hand over the photo, so a short delay would lose it.
+    if (!('oncancel' in input)) {
+      const onFocus = () => {
+        setTimeout(() => {
+          if (!settled && !(input as HTMLInputElement).files?.length) finish(null);
+        }, 8000);
+        window.removeEventListener('focus', onFocus);
+      };
+      window.addEventListener('focus', onFocus);
+    }
 
     input.click();
   });
@@ -78,13 +82,7 @@ export const useCamera = () => {
     try {
       setError(null);
 
-      const s = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: mode,
-          width: { ideal: 1080 },
-          height: { ideal: 1440 }
-        }
-      });
+      const s = await openCamera(mode);
 
       streamRef.current = s;
       setStream(s);
@@ -112,7 +110,8 @@ export const useCamera = () => {
         /iPad|iPhone|iPod/.test(navigator.userAgent) &&
         ((navigator as any).standalone === true ||
           window.matchMedia('(display-mode: standalone)').matches);
-      setError(isIOSPWA ? null : 'Camera permission denied.');
+      console.error('Camera could not be started:', err);
+      setError(isIOSPWA ? null : `${CAMERA_MESSAGES[getCameraFailure(err)]} (${err?.name || 'unknown'})`);
     } finally {
       setLoading(false);
     }
@@ -144,6 +143,8 @@ export const useCamera = () => {
     if (!streamRef.current || !videoRef.current) return null;
 
     const video = videoRef.current;
+    // Without a first frame the photo would be empty.
+    if (!video.videoWidth || !video.videoHeight) return null;
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');

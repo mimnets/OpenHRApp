@@ -16,6 +16,15 @@ import { CameraFeed } from '../components/attendance/CameraFeed';
 import { LocationDisplay } from '../components/attendance/LocationDisplay';
 import { AttendanceActions } from '../components/attendance/AttendanceActions';
 
+/** Whether the browser still has to ask the employee for the location permission. */
+const isLocationQuestionOpen = async (): Promise<boolean> => {
+  try {
+    return (await navigator.permissions.query({ name: 'geolocation' })).state === 'prompt';
+  } catch {
+    return false;
+  }
+};
+
 interface AttendanceProps {
   user: any;
   autoStart?: 'OFFICE' | 'FACTORY' | 'FINISH';
@@ -87,8 +96,17 @@ const Attendance: React.FC<AttendanceProps> = ({ user, autoStart, onFinish }) =>
     if (isLoading || cameraInitialized.current) return;
     cameraInitialized.current = true;
 
-    if (!isCheckOut) detectLocation(true);
-    startCamera('user');
+    const start = async () => {
+      const cameraStarted = Promise.resolve(startCamera('user'));
+      if (isCheckOut) return;
+      // Some phones drop the second permission question when two are open. Ask for the camera first,
+      // but do not wait for it forever.
+      if (await isLocationQuestionOpen()) {
+        await Promise.race([cameraStarted, new Promise(resolve => setTimeout(resolve, 10000))]);
+      }
+      detectLocation(true);
+    };
+    start();
   }, [isLoading]);
 
   // Update duty type when autoStart or activeRecord changes (no camera restart)
@@ -130,6 +148,10 @@ const Attendance: React.FC<AttendanceProps> = ({ user, autoStart, onFinish }) =>
     // Try live stream first, then fallback photo
     if (stream && canvasRef.current) {
       selfieData = takeSelfie(canvasRef.current);
+      if (!selfieData) {
+        showToast('The camera is still starting. Please try again in a moment.', 'warning');
+        return;
+      }
     } else if (fallbackPhoto) {
       selfieData = fallbackPhoto;
     } else {
@@ -182,6 +204,7 @@ const Attendance: React.FC<AttendanceProps> = ({ user, autoStart, onFinish }) =>
           showSuccess={status === 'success'}
           fallbackPhoto={fallbackPhoto}
           onTakePhoto={handleTakePhoto}
+          onRetry={() => startCamera('user')}
           photoLoading={cameraLoading}
         >
           {!isCheckOut && status !== 'success' && (

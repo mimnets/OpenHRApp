@@ -29,6 +29,10 @@ export const changelog: ChangelogRelease[] = [
       { type: 'improvement', description: 'Attendance can no longer be entered for a date later than tomorrow.' },
       { type: 'fix', description: 'Employees with a staff number are no longer marked absent when they checked in or were on approved leave. Automatic check-out now follows their shift, and they receive check-out reminders and notices.' },
       { type: 'fix', description: 'The "Holiday Tomorrow" alert is now sent once instead of repeatedly.' },
+      { type: 'fix', description: 'When the camera cannot start on the check-in screen, employees can now tap Take Photo to use the phone\'s own camera app, or Retry. Before, the screen always said that the permission was denied and offered no way on. The message now shows the real reason.' },
+      { type: 'fix', description: 'The camera now starts on more phones: the app tries simpler camera settings when a phone refuses the first ones, and a photo from a slow phone is no longer lost.' },
+      { type: 'fix', description: 'Location on check-in now uses GPS and network location at the same time, which helps phones that have only one of them, such as phones without Google services. It always ends after 40 seconds, so Check in without location becomes available even when the phone never answers.' },
+      { type: 'improvement', description: 'The Help guide on the check-in screen now covers the camera, and has steps for Xiaomi, Huawei, Honor, Oppo, Realme, OnePlus and Vivo phones.' },
     ],
   },
   {

@@ -1,5 +1,6 @@
 
-import React from 'react';
+import React, { useState } from 'react';
+import { PhoneHelpGuide } from './PhoneHelpGuide';
 import { CameraOff, Loader2, Flashlight, SwitchCamera, CheckCircle2, CameraIcon } from 'lucide-react';
 
 interface Props {
@@ -17,6 +18,8 @@ interface Props {
   fallbackPhoto?: string | null;
   /** Called when user taps "Take Photo" in fallback mode */
   onTakePhoto?: () => void;
+  /** Called when user taps "Retry" after the camera could not be started */
+  onRetry?: () => void;
   /** Loading state for photo capture */
   photoLoading?: boolean;
 }
@@ -24,11 +27,12 @@ interface Props {
 export const CameraFeed: React.FC<Props> = ({
   videoRef, stream, error, facingMode, isMobile,
   isTorchOn, toggleTorch, toggleCamera, showSuccess, children,
-  fallbackPhoto, onTakePhoto, photoLoading
+  fallbackPhoto, onTakePhoto, onRetry, photoLoading
 }) => {
+  const [showHelp, setShowHelp] = useState(false);
   const hasLiveStream = !!stream;
   const hasFallbackPhoto = !!fallbackPhoto;
-  const showFallbackButton = !hasLiveStream && !error && !hasFallbackPhoto && onTakePhoto;
+  const showFallbackButton = !hasLiveStream && !hasFallbackPhoto && onTakePhoto;
 
   return (
     <div className="relative w-full max-w-[280px] aspect-[3/4] rounded-[2.5rem] overflow-hidden bg-slate-900 shadow-2xl ring-8 ring-white">
@@ -51,10 +55,19 @@ export const CameraFeed: React.FC<Props> = ({
           {photoLoading ? (
             <Loader2 size={40} className="text-primary animate-spin mb-3" />
           ) : error ? (
-            <>
-              <CameraOff size={40} className="text-rose-500 mb-3" />
-              <p className="font-semibold uppercase text-[9px] tracking-widest">{error}</p>
-            </>
+            <div className="relative z-10 mt-20 flex flex-col items-center gap-3">
+              <CameraOff size={32} className="text-rose-500" />
+              <p className="font-medium text-xs text-white/80">{error}</p>
+              {onTakePhoto && (
+                <button onClick={onTakePhoto} className="px-4 py-2 bg-primary rounded-xl text-xs font-semibold text-white flex items-center gap-2">
+                  <CameraIcon size={14} /> Take Photo
+                </button>
+              )}
+              <div className="flex gap-2">
+                {onRetry && <button onClick={onRetry} className="px-3 py-1.5 bg-white/20 rounded-xl text-xs text-white">Retry</button>}
+                <button onClick={() => setShowHelp(true)} className="px-3 py-1.5 bg-white/20 rounded-xl text-xs text-white">Help</button>
+              </div>
+            </div>
           ) : showFallbackButton ? (
             <button
               onClick={onTakePhoto}
@@ -100,6 +113,8 @@ export const CameraFeed: React.FC<Props> = ({
           Retake
         </button>
       )}
+
+      {showHelp && <PhoneHelpGuide onClose={() => setShowHelp(false)} />}
 
       {/* Success Overlay */}
       {showSuccess && (

@@ -4,6 +4,7 @@ import { OFFICE_LOCATIONS } from '../../constants';
 import { hrService } from '../../services/hrService';
 import { OfficeLocation } from '../../types';
 import { LocationFailure } from '../../utils/attendanceUtils';
+import { getBestPosition } from '../../utils/getBestPosition';
 import { collectLocationDiagnostics } from '../../utils/locationDiagnostics';
 
 const REVERSE_GEOCODE_TIMEOUT_MS = 5000;
@@ -18,8 +19,8 @@ const REVERSE_GEOCODE_TIMEOUT_MS = 5000;
  * - On Android, location must be enabled at OS level (Settings > Location > On)
  *   AND allowed for the browser (Settings > Apps > Chrome/PWA > Permissions > Location).
  * - On iOS, Settings > Privacy > Location Services > Safari Websites (or PWA name).
- * - If `enableHighAccuracy: true` fails (no GPS / indoors), we automatically
- *   retry with `enableHighAccuracy: false` for network-based location.
+ * - GPS and network location are asked at the same time (getBestPosition), because many
+ *   phones have only one of them.
  */
 
 const getLocationErrorMessage = (err: any): string => {
@@ -126,11 +127,6 @@ export const useGeoLocation = () => {
     return await reverseGeocode(lat, lng);
   };
 
-  const getPosition = (options: PositionOptions): Promise<GeolocationPosition> =>
-    new Promise<GeolocationPosition>((resolve, reject) => {
-      navigator.geolocation.getCurrentPosition(resolve, reject, options);
-    });
-
   const detectLocation = useCallback(async (force: boolean = false) => {
     setIsLocating(true);
     setError(null);
@@ -146,26 +142,7 @@ export const useGeoLocation = () => {
         return;
       }
 
-      let pos: GeolocationPosition;
-      try {
-        // High accuracy first (GPS)
-        pos = await getPosition({
-          enableHighAccuracy: true,
-          timeout: 30000,
-          maximumAge: force ? 0 : 60000,
-        });
-      } catch (highAccErr: any) {
-        // Retry with network-based location on timeout / unavailable
-        if (highAccErr?.code === 2 || highAccErr?.code === 3) {
-          pos = await getPosition({
-            enableHighAccuracy: false,
-            timeout: 20000,
-            maximumAge: force ? 0 : 60000,
-          });
-        } else {
-          throw highAccErr;
-        }
-      }
+      const pos = await getBestPosition(navigator.geolocation, force);
 
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
