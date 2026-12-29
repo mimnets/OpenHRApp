@@ -8,6 +8,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { cleanName, htmlName } from '../_shared/emailSafety.ts';
+import { readObject, readTimezone } from '../_shared/orgSettings.ts';
 
 const FROM_EMAIL = 'OpenHRApp <noreply@openhrapp.com>';
 
@@ -51,18 +52,17 @@ Deno.serve(async (req: Request) => {
 
   let reportsSent = 0;
 
-  for (const org of orgs ?? []) {
-    if (org.name === '__SYSTEM__' || org.name === 'Platform') continue;
+  const processOrg = async (org: { id: string; name: string }) => {
+    if (org.name === '__SYSTEM__' || org.name === 'Platform') return;
 
     const { data: cfgRow } = await admin
       .from('settings').select('value')
       .eq('organization_id', org.id).eq('key', 'app_config').maybeSingle();
 
-    let cfg: Record<string, unknown> = {};
-    try { cfg = cfgRow ? JSON.parse(cfgRow.value) : {}; } catch { continue; }
-    if (!cfg.dailyReportEnabled) continue;
+    const cfg = readObject(cfgRow?.value);
+    if (!cfg.dailyReportEnabled) return;
 
-    const timezone = (cfg.timezone as string) || 'UTC';
+    const timezone = readTimezone(cfg.timezone);
     const dateStr = toLocalDateStr(now, timezone);
 
     // Count attendance statuses for today.
@@ -135,6 +135,15 @@ Deno.serve(async (req: Request) => {
          <p style="margin-top:16px;color:#6b7280;font-size:12px;">Automated daily report from OpenHRApp.</p>`,
       );
       reportsSent++;
+    }
+  };
+
+  // One organization's data must never stop the job for the others.
+  for (const org of orgs ?? []) {
+    try {
+      await processOrg(org);
+    } catch (e) {
+      console.error(`[cron-daily-report] Failed for organization ${org.id}:`, e instanceof Error ? e.message : e);
     }
   }
 

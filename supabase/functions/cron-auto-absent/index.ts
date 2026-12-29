@@ -12,6 +12,7 @@
 // Early-exit guard: only runs on :X0 and :X5 minutes (standard autoAbsentTime values).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { readDays, readHolidays, readObject, readTime, readTimezone } from '../_shared/orgSettings.ts';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -69,8 +70,8 @@ Deno.serve(async (req: Request) => {
   let totalMarked = 0;
   let totalSkipped = 0;
 
-  for (const org of orgs ?? []) {
-    if (org.name === '__SYSTEM__' || org.name === 'Platform') continue;
+  const processOrg = async (org: { id: string; name: string }) => {
+    if (org.name === '__SYSTEM__' || org.name === 'Platform') return;
 
     // Load org app_config.
     const { data: cfgRow } = await admin
@@ -80,24 +81,23 @@ Deno.serve(async (req: Request) => {
       .eq('key', 'app_config')
       .maybeSingle();
 
-    let cfg: Record<string, unknown> = {};
-    try { cfg = cfgRow ? JSON.parse(cfgRow.value) : {}; } catch { continue; }
+    const cfg = readObject(cfgRow?.value);
 
-    if (!cfg.autoAbsentEnabled) continue;
+    if (!cfg.autoAbsentEnabled) return;
 
-    const targetTime = (cfg.autoAbsentTime as string) || '23:55';
-    const timezone = (cfg.timezone as string) || 'UTC';
-    const workingDays = (cfg.workingDays as string[]) || ['Monday','Tuesday','Wednesday','Thursday','Sunday'];
+    const targetTime = readTime(cfg.autoAbsentTime, '23:55');
+    const timezone = readTimezone(cfg.timezone);
+    const workingDays = readDays(cfg.workingDays, ['Monday','Tuesday','Wednesday','Thursday','Sunday']);
 
     const orgLocalTime = toLocalTimeStr(now, timezone);
-    if (orgLocalTime !== targetTime) continue;
+    if (orgLocalTime !== targetTime) return;
 
     const orgLocalDate = toLocalDateStr(now, timezone);
     const orgDayName = toLocalDayName(orgLocalDate);
 
     if (!workingDays.includes(orgDayName)) {
       console.log(`[cron-auto-absent] ${org.name}: skip — ${orgDayName} not a working day`);
-      continue;
+      return;
     }
 
     // Check org holiday list.
@@ -108,18 +108,17 @@ Deno.serve(async (req: Request) => {
       .eq('key', 'holidays')
       .maybeSingle();
 
-    let holidays: Array<{ date: string }> = [];
-    try { holidays = holRow ? JSON.parse(holRow.value) : []; } catch { /* no holidays */ }
+    const holidays = readHolidays(holRow?.value);
 
     if (holidays.some((h) => h.date === orgLocalDate)) {
       console.log(`[cron-auto-absent] ${org.name}: skip — holiday on ${orgLocalDate}`);
-      continue;
+      return;
     }
 
     // Load active non-ADMIN employees for this org.
     const { data: employees } = await admin
       .from('profiles')
-      .select('id, name, employee_id')
+      .select('id, name')
       .eq('organization_id', org.id)
       .eq('status', 'ACTIVE')
       .not('role', 'in', '("ADMIN","SUPER_ADMIN")');
@@ -129,30 +128,33 @@ Deno.serve(async (req: Request) => {
     let countMarked = 0;
     let countSkipped = 0;
 
+    // attendance and leaves hold the profile id in employee_id, not the staff number.
     for (const emp of employees ?? []) {
       // Already has attendance today?
-      const { data: attRow } = await admin
+      const { data: attRows, error: attErr } = await admin
         .from('attendance')
         .select('id')
         .eq('organization_id', org.id)
-        .eq('employee_id', emp.employee_id || emp.id)
+        .eq('employee_id', emp.id)
         .eq('date', orgLocalDate)
-        .maybeSingle();
+        .limit(1);
 
-      if (attRow) { countSkipped++; continue; }
+      if (attErr) throw new Error(attErr.message);
+      if (attRows?.length) { countSkipped++; continue; }
 
       // On approved leave today?
-      const { data: leaveRow } = await admin
+      const { data: leaveRows, error: leaveErr } = await admin
         .from('leaves')
         .select('id')
         .eq('organization_id', org.id)
-        .eq('employee_id', emp.employee_id || emp.id)
+        .eq('employee_id', emp.id)
         .eq('status', 'APPROVED')
         .lte('start_date', orgLocalDate)
         .gte('end_date', orgLocalDate)
-        .maybeSingle();
+        .limit(1);
 
-      if (leaveRow) {
+      if (leaveErr) throw new Error(leaveErr.message);
+      if (leaveRows?.length) {
         console.log(`[cron-auto-absent] Skip ${emp.name}: approved leave`);
         countSkipped++;
         continue;
@@ -161,7 +163,7 @@ Deno.serve(async (req: Request) => {
       // Mark absent.
       const { error: insertErr } = await admin.from('attendance').insert({
         organization_id: org.id,
-        employee_id: emp.employee_id || emp.id,
+        employee_id: emp.id,
         employee_name: emp.name,
         date: orgLocalDate,
         status: 'ABSENT',
@@ -193,6 +195,15 @@ Deno.serve(async (req: Request) => {
     totalMarked += countMarked;
     totalSkipped += countSkipped;
     console.log(`[cron-auto-absent] ${org.name} done. absent=${countMarked} skipped=${countSkipped}`);
+  };
+
+  // One organization's data must never stop the job for the others.
+  for (const org of orgs ?? []) {
+    try {
+      await processOrg(org);
+    } catch (e) {
+      console.error(`[cron-auto-absent] Failed for organization ${org.id}:`, e instanceof Error ? e.message : e);
+    }
   }
 
   return jsonResponse(200, { success: true, marked: totalMarked, skipped: totalSkipped });

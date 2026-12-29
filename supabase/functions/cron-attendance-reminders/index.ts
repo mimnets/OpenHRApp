@@ -8,6 +8,7 @@
 // 2. Upcoming holiday alerts: notifies all employees of holidays tomorrow.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { readHolidays, readObject, readTime, readTimezone } from '../_shared/orgSettings.ts';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -47,18 +48,17 @@ Deno.serve(async (req: Request) => {
   let checkoutReminders = 0;
   let holidayAlerts = 0;
 
-  for (const org of orgs ?? []) {
-    if (org.name === '__SYSTEM__' || org.name === 'Platform') continue;
+  const processOrg = async (org: { id: string; name: string }) => {
+    if (org.name === '__SYSTEM__' || org.name === 'Platform') return;
 
     const { data: cfgRow } = await admin
       .from('settings').select('value')
       .eq('organization_id', org.id).eq('key', 'app_config').maybeSingle();
 
-    let cfg: Record<string, unknown> = {};
-    try { cfg = cfgRow ? JSON.parse(cfgRow.value) : {}; } catch { continue; }
+    const cfg = readObject(cfgRow?.value);
 
-    const timezone = (cfg.timezone as string) || 'UTC';
-    const officeEndTime = (cfg.officeEndTime as string) || '18:00';
+    const timezone = readTimezone(cfg.timezone);
+    const officeEndTime = readTime(cfg.officeEndTime, '18:00');
     const orgLocalTime = toLocalTimeStr(now, timezone);
     const orgLocalDate = toLocalDateStr(now, timezone);
 
@@ -88,7 +88,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: empProfile } = await admin
           .from('profiles').select('id')
-          .eq('employee_id', sess.employee_id).eq('organization_id', org.id).maybeSingle();
+          .eq('id', sess.employee_id).eq('organization_id', org.id).maybeSingle(); // holds the profile id
         if (!empProfile) continue;
 
         await admin.from('notifications').insert({
@@ -117,19 +117,19 @@ Deno.serve(async (req: Request) => {
       .from('settings').select('value')
       .eq('organization_id', org.id).eq('key', 'holidays').maybeSingle();
 
-    let holidays: Array<{ date: string; name: string }> = [];
-    try { holidays = holRow ? JSON.parse(holRow.value) : []; } catch { /* none */ }
+    const holidays = readHolidays(holRow?.value);
 
     const tomorrowHoliday = holidays.find((h) => h.date === tomorrowStr);
-    if (!tomorrowHoliday) continue;
+    if (!tomorrowHoliday) return;
 
     // Check if already alerted.
-    const { data: existingAlert } = await admin
+    const { data: existingAlerts, error: alertErr } = await admin
       .from('notifications').select('id')
       .eq('organization_id', org.id)
       .eq('reference_id', `holiday_alert_${tomorrowStr}`)
-      .maybeSingle();
-    if (existingAlert) continue;
+      .limit(1); // everyone in the organization has one
+    if (alertErr) throw new Error(alertErr.message);
+    if (existingAlerts?.length) return;
 
     const { data: allProfiles } = await admin
       .from('profiles').select('id')
@@ -149,6 +149,15 @@ Deno.serve(async (req: Request) => {
         reference_type: 'HOLIDAY_ALERT',
       });
       holidayAlerts++;
+    }
+  };
+
+  // One organization's data must never stop the job for the others.
+  for (const org of orgs ?? []) {
+    try {
+      await processOrg(org);
+    } catch (e) {
+      console.error(`[cron-attendance-reminders] Failed for organization ${org.id}:`, e instanceof Error ? e.message : e);
     }
   }
 

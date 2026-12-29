@@ -16,7 +16,7 @@ export interface ChangelogRelease {
 export const changelog: ChangelogRelease[] = [
   {
     date: '2026-12-29',
-    title: 'Safer registration, contact form and live demo',
+    title: 'Safer registration, scheduled jobs and live demo',
     entries: [
       { type: 'security', description: 'Hardened organization registration: stricter limits, one organization per verification code, and safer logo uploads. If an address already has an account, the email we send says so and explains how to sign in.' },
       { type: 'security', description: 'The contact form now has stronger limits against spam, enforced on the server.' },
@@ -24,6 +24,11 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Adding employees now has hourly limits per organization, and the verification email is sent only after the account is complete.' },
       { type: 'improvement', description: 'The live demo now restores its accounts, organization details, teams and shifts every night, and removes what visitors entered, including check-in photos. Adding employees is turned off in the demo.' },
       { type: 'fix', description: 'The live demo shows sample attendance and leave requests again. The nightly reset could not create them before.' },
+      { type: 'security', description: 'Scheduled jobs (automatic check-out, absence marking, reminders and daily reports) now handle each organization separately, so a problem in one organization cannot affect another.' },
+      { type: 'security', description: 'Platform-wide settings, such as public ads and photo retention, can only be changed by the Super Admin. Check-in photos are kept for 7 to 90 days.' },
+      { type: 'improvement', description: 'Attendance can no longer be entered for a date later than tomorrow.' },
+      { type: 'fix', description: 'Employees with a staff number are no longer marked absent when they checked in or were on approved leave. Automatic check-out now follows their shift, and they receive check-out reminders and notices.' },
+      { type: 'fix', description: 'The "Holiday Tomorrow" alert is now sent once instead of repeatedly.' },
     ],
   },
   {

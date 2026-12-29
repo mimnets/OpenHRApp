@@ -15,6 +15,7 @@
 // Called by pg_cron via net.http_post() with Authorization: Bearer <CRON_SECRET>.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { readObject, readTime, readTimezone } from '../_shared/orgSettings.ts';
 
 const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
 
@@ -67,57 +68,62 @@ Deno.serve(async (req: Request) => {
   const admin = createClient(supabaseUrl, serviceKey);
 
   const now = new Date();
+  // The latest date that can be "today" anywhere. Later dates are never closed.
+  const latestDate = new Date(now.getTime() + 24 * 3_600_000).toISOString().slice(0, 10);
 
-  // Fetch all open sessions (check_out IS NULL, not ABSENT).
-  const { data: openSessions, error: sessErr } = await admin
-    .from('attendance')
-    .select('id, organization_id, employee_id, employee_name, date, remarks')
-    .is('check_out', null)
-    .neq('status', 'ABSENT')
-    .order('date', { ascending: false })
-    .limit(500);
-
-  if (sessErr || !openSessions || openSessions.length === 0) {
-    return jsonResponse(200, { success: true, closed: 0, skipped: 0 });
+  const { data: orgs, error: orgErr } = await admin.from('organizations').select('id');
+  if (orgErr) {
+    console.error('[cron-auto-close] Could not load organizations:', orgErr.message);
+    return jsonResponse(500, { success: false, message: 'Could not load organizations' });
   }
-
-  // Per-org config cache for this run.
-  const orgConfigCache: Record<string, { timezone: string; autoSessionCloseTime: string }> = {};
 
   let closed = 0;
   let rushSkipped = 0;
 
-  for (const session of openSessions) {
-    const orgId: string = session.organization_id;
+  // Fetch the open sessions (check_out IS NULL, not ABSENT) of one organization, oldest first. The
+  // limit applies to each organization, so none can use up the run of the others.
+  const processOrg = async (orgId: string) => {
+    const { data: openSessions, error: sessErr } = await admin
+      .from('attendance')
+      .select('id, organization_id, employee_id, employee_name, date, remarks')
+      .eq('organization_id', orgId)
+      .is('check_out', null)
+      .neq('status', 'ABSENT')
+      .lte('date', latestDate)
+      .order('date', { ascending: true })
+      .limit(500);
+    if (sessErr) throw new Error(sessErr.message);
+    if (!openSessions?.length) return;
 
-    // Load org config once per org per run.
-    if (!orgConfigCache[orgId]) {
-      const { data: cfgRow } = await admin
-        .from('settings')
-        .select('value')
-        .eq('organization_id', orgId)
-        .eq('key', 'app_config')
-        .maybeSingle();
+    const { data: cfgRow } = await admin
+      .from('settings')
+      .select('value')
+      .eq('organization_id', orgId)
+      .eq('key', 'app_config')
+      .maybeSingle();
+    const cfg = readObject(cfgRow?.value);
+    const timezone = readTimezone(cfg.timezone);
+    const orgCloseTime = readTime(cfg.autoSessionCloseTime, '23:59');
 
-      let cfg: Record<string, string> = {};
-      try { cfg = cfgRow ? JSON.parse(cfgRow.value) : {}; } catch { /* use defaults */ }
-
-      // Check per-employee shift override for autoSessionCloseTime.
-      // (Resolved below per session when we have employee_id.)
-      orgConfigCache[orgId] = {
-        timezone: cfg.timezone || 'UTC',
-        autoSessionCloseTime: cfg.autoSessionCloseTime || '23:59',
-      };
+    for (const session of openSessions) {
+      try {
+        await processSession(session, orgId, timezone, orgCloseTime);
+      } catch (e) {
+        console.error(`[cron-auto-close] Failed for session ${session.id}:`, e instanceof Error ? e.message : e);
+      }
     }
+  };
 
-    const { timezone, autoSessionCloseTime: orgCloseTime } = orgConfigCache[orgId];
-
+  const processSession = async (
+    // deno-lint-ignore no-explicit-any
+    session: any, orgId: string, timezone: string, orgCloseTime: string,
+  ) => {
     // Resolve shift-level autoSessionCloseTime override for this employee.
     let autoCloseTime = orgCloseTime;
     const { data: empRow } = await admin
       .from('profiles')
       .select('shift_id')
-      .eq('employee_id', session.employee_id)
+      .eq('id', session.employee_id) // holds the profile id
       .eq('organization_id', orgId)
       .maybeSingle();
 
@@ -142,7 +148,7 @@ Deno.serve(async (req: Request) => {
     // Rush-hour guard: skip today's sessions during peak check-in/out windows.
     if (isToday && inRushHour(orgLocalTime)) {
       rushSkipped++;
-      continue;
+      return;
     }
 
     let shouldClose = false;
@@ -156,7 +162,7 @@ Deno.serve(async (req: Request) => {
       closeRemark = ' [System: Max Time Reached]';
     }
 
-    if (!shouldClose) continue;
+    if (!shouldClose) return;
 
     const existingRemarks = session.remarks || '';
     const checkOutTs = (() => {
@@ -184,14 +190,14 @@ Deno.serve(async (req: Request) => {
 
     if (updateErr) {
       console.error(`[cron-auto-close] Failed to close session ${session.id}: ${updateErr.message}`);
-      continue;
+      return;
     }
 
     // Notify employee.
     const { data: empProfile } = await admin
       .from('profiles')
       .select('id')
-      .eq('employee_id', session.employee_id)
+      .eq('id', session.employee_id) // holds the profile id
       .eq('organization_id', orgId)
       .maybeSingle();
 
@@ -212,6 +218,15 @@ Deno.serve(async (req: Request) => {
 
     closed++;
     console.log(`[cron-auto-close] Closed session for ${session.employee_name} (date: ${sessionDate})`);
+  };
+
+  // One organization's data must never stop the job for the others.
+  for (const org of orgs ?? []) {
+    try {
+      await processOrg(org.id);
+    } catch (e) {
+      console.error(`[cron-auto-close] Failed for organization ${org.id}:`, e instanceof Error ? e.message : e);
+    }
   }
 
   console.log(`[cron-auto-close] Done. closed=${closed} rush_skipped=${rushSkipped}`);

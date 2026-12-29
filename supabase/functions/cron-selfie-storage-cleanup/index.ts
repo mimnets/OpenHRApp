@@ -12,6 +12,9 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const SELFIE_BUCKET = 'selfies';
 const DEFAULT_RETENTION_DAYS = 30;
+// The range that the Super Admin page offers (StorageManagement.tsx).
+const MIN_RETENTION_DAYS = 7;
+const MAX_RETENTION_DAYS = 90;
 const MAX_DELETE_BATCH = 500; // Supabase Storage remove() limit per call
 
 function jsonResponse(status: number, body: unknown) {
@@ -47,19 +50,19 @@ Deno.serve(async (req: Request) => {
 
   try {
     // ── Read retention setting ────────────────────────────────────────────
+    // Only the platform row counts. Organizations can store settings too, and theirs must not
+    // decide about everyone's photos. When the setting cannot be read, nothing is deleted.
     let retentionDays = DEFAULT_RETENTION_DAYS;
-    try {
-      const { data: setting } = await admin
-        .from('settings')
-        .select('value')
-        .eq('key', 'selfie_retention_days')
-        .maybeSingle();
-      if (setting?.value) {
-        const parsed = parseInt(String(setting.value), 10);
-        if (!isNaN(parsed) && parsed > 0) retentionDays = parsed;
-      }
-    } catch (e) {
-      console.warn('[cron-selfie-storage-cleanup] Could not read retention setting, using default:', DEFAULT_RETENTION_DAYS);
+    const { data: setting, error: settingError } = await admin
+      .from('settings')
+      .select('value')
+      .eq('key', 'selfie_retention_days')
+      .is('organization_id', null)
+      .maybeSingle();
+    if (settingError) throw new Error(`Could not read the retention setting: ${settingError.message}`);
+    if (setting?.value) {
+      const parsed = parseInt(String(setting.value), 10);
+      if (!isNaN(parsed)) retentionDays = Math.min(Math.max(parsed, MIN_RETENTION_DAYS), MAX_RETENTION_DAYS);
     }
 
     // ── Calculate cutoff date ──────────────────────────────────────────────
@@ -178,24 +181,25 @@ Deno.serve(async (req: Request) => {
     };
 
     try {
-      const { data: existing } = await admin
+      const { data: existing, error: findError } = await admin
         .from('settings')
         .select('id')
         .eq('key', 'selfie_cleanup_log')
+        .is('organization_id', null)
         .maybeSingle();
+      if (findError) throw findError;
 
-      if (existing) {
-        await admin
+      const { error: saveError } = existing
+        ? await admin
           .from('settings')
           .update({ value: JSON.stringify(logData), updated: new Date().toISOString() })
-          .eq('id', existing.id);
-      } else {
-        // Insert into the first available organization (or leave org_id null)
-        await admin.from('settings').insert({
+          .eq('id', existing.id)
+        : await admin.from('settings').insert({
+          organization_id: null,
           key: 'selfie_cleanup_log',
           value: JSON.stringify(logData),
         });
-      }
+      if (saveError) throw saveError;
     } catch (logErr: any) {
       console.warn('[cron-selfie-storage-cleanup] Could not persist cleanup log:', logErr?.message || logErr);
     }
