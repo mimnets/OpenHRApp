@@ -4,6 +4,7 @@ import { hrService } from '../../services/hrService';
 import { Attendance, AppConfig, Shift } from '../../types';
 import { useToast } from '../../context/ToastContext';
 import { mergeCheckOutRemarks } from '../../utils/attendanceUtils';
+import { localYMD } from '../../utils/localDate';
 
 export const useAttendance = (user: any, onFinish?: () => void) => {
   const { showToast } = useToast();
@@ -32,7 +33,6 @@ export const useAttendance = (user: any, onFinish?: () => void) => {
       // Fire-and-forget — failures are reclassified + rescheduled inside.
       hrService.drainCheckInQueue?.().catch(() => { /* handled inside */ });
 
-      const today = new Date().toISOString().split('T')[0];
       const [reconciled, config, shift] = await Promise.all([
         hrService.getActiveAttendanceWithReconciliation(user.id),
         hrService.getConfig(),
@@ -41,11 +41,7 @@ export const useAttendance = (user: any, onFinish?: () => void) => {
 
       const { active, closedPast } = reconciled;
 
-      if (active && active.date !== today) {
-        setActiveRecord(undefined);
-      } else {
-        setActiveRecord(active);
-      }
+      setActiveRecord(active);
       setAppConfig(config);
       setEmployeeShift(shift);
 
@@ -80,8 +76,10 @@ export const useAttendance = (user: any, onFinish?: () => void) => {
   ) => {
     setStatus('loading');
     try {
-      const punchTime = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
-      const today = new Date().toISOString().split('T')[0];
+      // Date and time come from one moment on this device. en-GB, because en-US writes 00:30 as 24:30.
+      const now = new Date();
+      const punchTime = now.toLocaleTimeString('en-GB', { hour12: false, hour: '2-digit', minute: '2-digit' });
+      const today = localYMD(now);
 
       if (activeRecord && !activeRecord.checkOut) {
         // Clock Out

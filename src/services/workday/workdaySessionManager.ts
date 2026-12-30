@@ -9,7 +9,8 @@
  *     client-side fallback with a clear "Auto-closed by system" remark.
  *     Uses the employee's shift autoSessionCloseTime, falling back to the
  *     org app-config, then to "23:59".
- *   - Return the current day's active session only (same behavior as before).
+ *   - Return the active session: today's, or else yesterday's while its check-in is
+ *     less than 16 hours old (a night shift that runs past midnight).
  *
  * Why client-side fallback:
  *   The server cron (cron.pb.js#auto_close_sessions) is authoritative. If it
@@ -22,7 +23,8 @@
  * Design invariants (do not break):
  *   - NEVER mutate today's session from here. Same-day max-time close is
  *     owned by the server cron, and client-side closure would race it.
- *   - Only close sessions older than the current local date (YYYY-MM-DD).
+ *   - Only close sessions older than the current local date (YYYY-MM-DD), taken from
+ *     the device like the date of a check-in, never from UTC.
  *   - Always append a distinct remark so audit trails can distinguish a
  *     client fallback from a server cron close or a manual user close.
  */
@@ -33,9 +35,11 @@ import { apiClient } from '../api.client';
 import { organizationService } from '../organization.service';
 import { shiftService } from '../shift.service';
 import { ReconcileResult } from './workdaySessionManager.types';
+import { localYMD } from '../../utils/localDate';
 
 const CLIENT_CLOSE_REMARK = ' [System: Auto-closed — no check-out recorded]';
 const FALLBACK_CLOSE_TIME = '23:59';
+const NIGHT_SHIFT_MS = 16 * 60 * 60 * 1000;
 
 /** Internal mapper — kept local on purpose so this module owns its contract. */
 function mapAttendance(r: any): Attendance {
@@ -61,8 +65,13 @@ function mapAttendance(r: any): Attendance {
   };
 }
 
-function todayYMD(): string {
-  return new Date().toISOString().split('T')[0];
+/** Yesterday's session that may still be running, because the check-in is recent. */
+function isRunningNightShift(rec: any): boolean {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  return rec.date === localYMD(yesterday)
+    && !!rec.check_in
+    && Date.now() - new Date(rec.check_in).getTime() < NIGHT_SHIFT_MS;
 }
 
 /**
@@ -104,7 +113,7 @@ export const workdaySessionManager = {
     const empty: ReconcileResult = { active: undefined, closedPast: [] };
     if (!isSupabaseConfigured()) return empty;
 
-    const today = todayYMD();
+    const today = localYMD();
 
     let openRecords: any[];
     try {
@@ -134,6 +143,11 @@ export const workdaySessionManager = {
       if (date > today) {
         // Future-dated open record (unexpected). Leave it alone and log.
         console.warn('[WorkdaySessionManager] Future-dated open session ignored:', rec.id);
+        continue;
+      }
+      if (isRunningNightShift(rec)) {
+        // Today's session wins, whatever the order of the records.
+        active ??= mapAttendance(rec);
         continue;
       }
 

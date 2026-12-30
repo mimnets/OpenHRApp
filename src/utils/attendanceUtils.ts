@@ -1,5 +1,6 @@
 
 import { Attendance, Employee, Shift, AppConfig, Holiday, LeaveRequest, EmployeeAttendanceSummary } from '../types';
+import { localYMD } from './localDate';
 
 export type LocationFailure = 'denied' | 'unavailable' | 'timeout' | 'unsupported' | 'unknown';
 
@@ -121,7 +122,7 @@ export const getDateRangeFromPreset = (
   preset: string,
   today: Date = new Date()
 ): { startDate: string; endDate: string } => {
-  const toISO = (d: Date) => d.toISOString().split('T')[0];
+  const toISO = localYMD;
   const y = today.getFullYear();
   const m = today.getMonth(); // 0-indexed
   const d = today.getDate();

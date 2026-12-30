@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { hrService } from '../../services/hrService';
 import { Employee, Attendance, LeaveBalance, Holiday, Team, AppConfig, LeaveWorkflow, CustomLeaveType } from '../../types';
 import { DEFAULT_LEAVE_TYPES } from '../../constants';
+import { localYMD } from '../../utils/localDate';
 
 export interface DashboardData {
   freshUser: Employee;
@@ -28,7 +29,7 @@ export const useDashboard = (user: any) => {
     const fetchData = async () => {
       setIsLoading(true);
       try {
-        const today = new Date().toISOString().split('T')[0];
+        const today = localYMD();
         const isAdmin = user.role === 'ADMIN' || user.role === 'HR';
         const isManager = user.role === 'MANAGER' || user.role === 'TEAM_LEAD' || user.role === 'MANAGEMENT';
 

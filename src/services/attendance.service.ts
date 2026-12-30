@@ -7,6 +7,7 @@ import { notificationService } from './notification.service';
 import { workdaySessionManager } from './workday/workdaySessionManager';
 import { ReconcileResult } from './workday/workdaySessionManager.types';
 import { convertToWebP } from '../utils/imageConvert';
+import { localYMD } from '../utils/localDate';
 import { checkInSyncQueue, classifySyncError } from './attendance/syncQueue';
 import { CheckInSyncEntry } from './attendance/syncQueue.types';
 
@@ -22,7 +23,7 @@ const DEFAULT_DAYS = 30;
 const daysAgoISO = (days: number): string => {
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().split('T')[0];
+  return localYMD(d);
 };
 
 export interface GetAttendanceOptions {
@@ -136,7 +137,7 @@ const notifyLineManagerOfLate = async (data: Attendance): Promise<void> => {
 function hhmmToISO(hhmm: string | undefined, dateYMD?: string): string | null {
   if (!hhmm || hhmm === '-' || String(hhmm).trim() === '') return null;
   if (/T\d{2}:\d{2}/.test(hhmm)) return hhmm; // already ISO
-  const date = dateYMD || new Date().toISOString().split('T')[0];
+  const date = dateYMD || localYMD();
   const parts = String(hhmm).split(':');
   if (parts.length < 2) return null;
   const h = parts[0].padStart(2, '0');

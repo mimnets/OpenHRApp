@@ -2,6 +2,7 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { apiClient } from './api.client';
 import { Shift, ShiftOverride } from '../types';
+import { localYMD } from '../utils/localDate';
 
 let cachedShifts: Shift[] | null = null;
 let cachedOverrides: ShiftOverride[] | null = null;
@@ -163,7 +164,7 @@ export const shiftService = {
   ): Promise<Shift | null> {
     const shifts = await this.getShifts();
     if (shifts.length === 0) return null;
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const targetDate = date || localYMD();
 
     // 1. Overrides
     const overrides = await this.getShiftOverrides();

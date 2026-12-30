@@ -10,6 +10,7 @@ import { Attendance, Employee, AppConfig } from '../types';
 import { consolidateAttendance, calculatePunctuality, calculateDuration, isNoLocationRecord } from '../utils/attendanceUtils';
 import HelpButton from '../components/onboarding/HelpButton';
 import { useToast } from '../context/ToastContext';
+import { localYMD } from '../utils/localDate';
 
 interface AttendanceLogsProps {
   user: any;
@@ -58,7 +59,7 @@ const AttendanceLogs: React.FC<AttendanceLogsProps> = ({ user, viewMode = 'MY', 
 
   // Manual Absent State
   const [showAbsentModal, setShowAbsentModal] = useState(false);
-  const [absentForm, setAbsentForm] = useState({ employeeId: '', date: new Date().toISOString().split('T')[0], remarks: 'Absent / No Show' });
+  const [absentForm, setAbsentForm] = useState({ employeeId: '', date: localYMD(), remarks: 'Absent / No Show' });
 
   const fetchInitialData = async () => {
     setIsLoading(true);

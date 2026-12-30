@@ -13,6 +13,7 @@ import { consolidateAttendance, getDateRangeFromPreset, calculateEmployeeSummari
 import HelpButton from '../components/onboarding/HelpButton';
 import { useToast } from '../context/ToastContext';
 import { csvCell, csvLink } from '../utils/csv';
+import { localYMD } from '../utils/localDate';
 
 
 const getScaledLogoDims = (dataUrl: string, maxSize: number): Promise<{ w: number; h: number }> =>
@@ -52,8 +53,8 @@ const Reports: React.FC<ReportsProps> = ({ user }) => {
   // Filter States
   const [selectedDepts, setSelectedDepts] = useState<string[]>([]);
   const [employeeFilter, setEmployeeFilter] = useState('All Employees');
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [endDate, setEndDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(localYMD());
+  const [endDate, setEndDate] = useState(localYMD());
   
   // Recipient State
   const [customRecipients, setCustomRecipients] = useState('');

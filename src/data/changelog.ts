@@ -21,6 +21,7 @@ export const changelog: ChangelogRelease[] = [
       { type: 'security', description: 'Salary, mobile number, emergency contact and location of an employee are now visible only to that person, Admin and HR. Colleagues still see the directory details.' },
       { type: 'security', description: 'Stronger checks for notifications, announcements, upgrade requests and file storage.' },
       { type: 'fix', description: 'Performance review deadline reminders and the notice about a closed cycle now go to the right employees and managers.' },
+      { type: 'fix', description: 'Check-in and check-out now use the date on your device. Before, evening check-ins and check-outs failed in the Americas, and early-morning check-ins in Asia were saved under the day before. Reports for "This month" now start on the right day.' },
     ],
   },
   {
