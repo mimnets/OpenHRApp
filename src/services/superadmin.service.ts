@@ -1,3 +1,4 @@
+import { PROFILE_WITH_PRIVATE, privateFields } from './employee.service';
 import { supabase, isSupabaseConfigured, getSupabaseStorageUrl } from './supabase';
 import { apiClient } from './api.client';
 import { Organization, Employee, PlatformStats, SubscriptionStatus } from '../types';
@@ -256,7 +257,7 @@ export const superAdminService = {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('*')
+        .select(PROFILE_WITH_PRIVATE)
         .eq('organization_id', orgId)
         .order('created', { ascending: false });
       if (error) throw error;
@@ -270,12 +271,9 @@ export const superAdminService = {
         designation: r.designation || 'Staff',
         avatar: r.avatar ? getSupabaseStorageUrl('avatars', r.avatar) : undefined,
         joiningDate: r.joining_date || '',
-        mobile: r.mobile || '',
-        emergencyContact: r.emergency_contact || '',
-        salary: r.salary || 0,
+        ...privateFields(r),
         status: r.status || 'ACTIVE',
         employmentType: r.employment_type || 'PERMANENT',
-        location: r.location || '',
         workType: r.work_type || 'OFFICE',
         verified: r.verified,
         organizationId: r.organization_id,

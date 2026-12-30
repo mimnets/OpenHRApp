@@ -149,3 +149,24 @@ select cron.schedule(
 -- Verify all jobs registered:
 -- ============================================================
 -- select jobid, jobname, schedule, active from cron.job order by jobname;
+
+-- ============================================================
+-- selfie_storage_cleanup — daily 2:30 AM UTC
+-- Deletes old check-in photos and then clears their path. It replaces the SQL job
+-- 'selfie-cleanup' from migration 0009, which cleared the path but kept the photo.
+-- ============================================================
+select cron.schedule(
+  'selfie-storage-cleanup',
+  '30 2 * * *',
+  $$
+  select net.http_post(
+    url := 'https://<PROJECT_REF>.supabase.co/functions/v1/cron-selfie-storage-cleanup',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || current_setting('app.cron_secret', true)
+    ),
+    body := '{}'::jsonb
+  );
+  $$
+);
+select cron.unschedule(jobname) from cron.job where jobname = 'selfie-cleanup';

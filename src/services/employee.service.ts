@@ -11,6 +11,20 @@ const SUPABASE_FUNCTIONS_URL = import.meta.env.VITE_SUPABASE_URL
   ? `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`
   : null;
 
+/** Fields that only the person, ADMIN/HR and Super Admins can read (migration 0062). */
+export const PROFILE_WITH_PRIVATE = '*, profile_private(salary, mobile, emergency_contact, location)';
+
+/** The private fields of a profile row. Empty when the reader may not see them. */
+export function privateFields(r: any): { mobile: string; emergencyContact: string; salary: number; location: string } {
+  const p = (Array.isArray(r.profile_private) ? r.profile_private[0] : r.profile_private) || {};
+  return {
+    mobile: p.mobile || '',
+    emergencyContact: p.emergency_contact || '',
+    salary: p.salary || 0,
+    location: p.location || '',
+  };
+}
+
 function mapProfileToEmployee(r: any): Employee {
   return {
     id: r.id,
@@ -26,12 +40,9 @@ function mapProfileToEmployee(r: any): Employee {
     designation: r.designation || 'Staff',
     avatar: r.avatar ? getSupabaseStorageUrl('avatars', r.avatar) : undefined,
     joiningDate: r.joining_date || '',
-    mobile: r.mobile || '',
-    emergencyContact: r.emergency_contact || '',
-    salary: r.salary || 0,
+    ...privateFields(r),
     status: r.status || 'ACTIVE',
     employmentType: r.employment_type || 'PERMANENT',
-    location: r.location || '',
     workType: r.work_type || 'OFFICE',
     verified: !!r.verified,
   } as any;
@@ -55,7 +66,7 @@ export const employeeService = {
       try {
         let query = supabase
           .from('profiles')
-          .select('*')
+          .select(PROFILE_WITH_PRIVATE)
           .order('created', { ascending: false });
 
         if (orgId) query = query.eq('organization_id', orgId);
@@ -123,13 +134,15 @@ export const employeeService = {
     if (updates.department !== undefined)  payload.department = updates.department;
     if (updates.designation !== undefined) payload.designation = updates.designation;
     if (updates.employeeId !== undefined)  payload.employee_id = updates.employeeId;
-    if (updates.mobile !== undefined)      payload.mobile = updates.mobile;
     if (updates.joiningDate !== undefined) payload.joining_date = updates.joiningDate;
     if (updates.employmentType !== undefined) payload.employment_type = updates.employmentType;
     if (updates.workType !== undefined)    payload.work_type = updates.workType;
-    if (updates.salary !== undefined)      payload.salary = updates.salary;
-    if (updates.location !== undefined)    payload.location = updates.location;
-    if (updates.emergencyContact !== undefined) payload.emergency_contact = updates.emergencyContact;
+
+    const privatePayload: any = {};
+    if (updates.mobile !== undefined)      privatePayload.mobile = updates.mobile || null;
+    if (updates.salary !== undefined)      privatePayload.salary = updates.salary || null;
+    if (updates.location !== undefined)    privatePayload.location = updates.location || null;
+    if (updates.emergencyContact !== undefined) privatePayload.emergency_contact = updates.emergencyContact || null;
 
     const lmId = updates.lineManagerId ?? updates.line_manager_id;
     if (lmId !== undefined) payload.line_manager_id = lmId === '' ? null : lmId;
@@ -179,9 +192,16 @@ export const employeeService = {
       if (updateError) throw updateError;
     }
 
-    console.log('[EmployeeService] Updating profile:', id, payload);
+    console.log('[EmployeeService] Updating profile:', id, Object.keys(payload));
     const { error } = await supabase.from('profiles').update(payload).eq('id', id);
     if (error) throw error;
+
+    if (Object.keys(privatePayload).length > 0) {
+      const { error: privateError } = await supabase
+        .from('profile_private')
+        .upsert({ id, organization_id: apiClient.getOrganizationId(), ...privatePayload });
+      if (privateError) throw privateError;
+    }
 
     employeeService.clearCache();
     apiClient.notify();

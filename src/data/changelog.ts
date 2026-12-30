@@ -15,6 +15,14 @@ export interface ChangelogRelease {
 
 export const changelog: ChangelogRelease[] = [
   {
+    date: '2026-12-30',
+    title: 'Better protection of employee details',
+    entries: [
+      { type: 'security', description: 'Salary, mobile number, emergency contact and location of an employee are now visible only to that person, Admin and HR. Colleagues still see the directory details.' },
+      { type: 'security', description: 'Stronger checks for notifications, announcements, upgrade requests and file storage.' },
+    ],
+  },
+  {
     date: '2026-12-29',
     title: 'Safer registration, scheduled jobs and live demo',
     entries: [

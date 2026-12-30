@@ -42,6 +42,7 @@ export const AUDITED_TABLES = [
   'attendance',
   'performance_reviews',
   'profiles',
+  'profile_private',
   'organizations',
   'settings',
 ] as const;
