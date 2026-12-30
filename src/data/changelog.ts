@@ -20,6 +20,7 @@ export const changelog: ChangelogRelease[] = [
     entries: [
       { type: 'security', description: 'Salary, mobile number, emergency contact and location of an employee are now visible only to that person, Admin and HR. Colleagues still see the directory details.' },
       { type: 'security', description: 'Stronger checks for notifications, announcements, upgrade requests and file storage.' },
+      { type: 'fix', description: 'Performance review deadline reminders and the notice about a closed cycle now go to the right employees and managers.' },
     ],
   },
   {

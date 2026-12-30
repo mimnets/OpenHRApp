@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 type Row = Record<string, any>;
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, removed: [] as string[], broken: '', storageError: '', n: 0 }));
+const db = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, removed: [] as string[], broken: '', storageError: '', resendKey: '', n: 0 }));
 
 vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
   const from = (table: string) => {
@@ -57,7 +57,10 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
   return {
     createClient: () => ({
       from,
-      auth: { admin: { listUsers: async () => ({ data: { users: [] } }) } },
+      auth: { admin: {
+        listUsers: async () => ({ data: { users: [] } }), // only one page of all accounts, so never enough
+        getUserById: async (id: string) => ({ data: { user: { id, email: `${id}@example.test` } }, error: null }),
+      } },
       storage: { from: () => ({ remove: async (paths: string[]) => { if (db.storageError) return { data: null, error: { message: db.storageError } }; db.removed.push(...paths); return { data: paths.map(() => ({})), error: null }; } }) },
     }),
   };
@@ -65,7 +68,7 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
 
 async function run(name: string, path = '', method = 'POST'): Promise<Response> {
   let handler: ((req: Request) => Promise<Response>) | undefined;
-  vi.stubGlobal('Deno', { env: { get: (k: string) => (k === 'RESEND_API_KEY' ? '' : 's') }, serve: (h: typeof handler) => { handler = h; } });
+  vi.stubGlobal('Deno', { env: { get: (k: string) => (k === 'RESEND_API_KEY' ? db.resendKey : 's') }, serve: (h: typeof handler) => { handler = h; } });
   vi.resetModules();
   await import(`../../supabase/functions/${name}/index.ts`);
   return handler!(new Request(`http://test/${path}`, { method, headers: { Authorization: 'Bearer s' } }));
@@ -79,7 +82,7 @@ const config = { autoAbsentEnabled: true, autoAbsentTime: '23:55', dailyReportEn
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T23:55:00Z') });
   for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
-  Object.assign(db, { removed: [], broken: '', storageError: '', n: 0 });
+  Object.assign(db, { removed: [], broken: '', storageError: '', resendKey: '', n: 0 });
   db.tables = {
     organizations: [{ id: 'bad', name: 'Bad' }, { id: 'good', name: 'Good' }],
     profiles: [{ id: 'emp', name: 'Emp', organization_id: 'good', role: 'EMPLOYEE', status: 'ACTIVE' }],
@@ -281,4 +284,49 @@ it('the selfie cleanup keeps the path of a photo that could not be deleted', asy
   db.storageError = 'storage is down';
   await run('cron-selfie-storage-cleanup');
   expect(db.tables.attendance[0].selfie).toBe('r1/selfie.webp');
+});
+
+// performance_reviews.employee_id and line_manager_id hold the profile id, and an unsent review is a DRAFT.
+describe('cron-review-transitions', () => {
+  const review = (id: string, status: string, o: Row = {}): Row =>
+    ({ id, organization_id: 'good', cycle_id: 'c', employee_id: 'emp', line_manager_id: 'boss', status, ...o });
+  const sent = () => db.tables.notifications.map(n => [n.user_id, n.title]);
+
+  beforeEach(() => {
+    db.tables.profiles = [
+      { id: 'emp', name: 'Emp', employee_id: 'EMP-7', organization_id: 'good', role: 'EMPLOYEE', status: 'ACTIVE' },
+      { id: 'boss', name: 'Boss', employee_id: 'EMP-1', organization_id: 'good', role: 'MANAGER', status: 'ACTIVE' },
+    ];
+    db.tables.review_cycles = [{ id: 'c', organization_id: 'good', name: 'Q4', is_active: true,
+      start_date: '2026-10-01', end_date: '2026-12-31', review_end_date: '2027-01-01' }];
+  });
+
+  it('reminds the employee of a draft, in the app and by email', async () => {
+    db.resendKey = 'k';
+    const mail = vi.fn(async (_url: string, _init: { body: string }) => new Response('{}'));
+    vi.stubGlobal('fetch', mail);
+    db.tables.performance_reviews = [review('r', 'DRAFT')];
+    await run('cron-review-transitions');
+    expect(sent()).toEqual([['emp', 'Review deadline in 3 days']]);
+    expect(mail.mock.calls.map(c => JSON.parse(c[1].body).to)).toEqual([['emp@example.test']]);
+  });
+  it('reminds the manager once about submitted reviews', async () => {
+    db.tables.performance_reviews = [review('r', 'SELF_REVIEW_SUBMITTED'), review('r2', 'SELF_REVIEW_SUBMITTED')];
+    await run('cron-review-transitions');
+    expect(sent()).toEqual([['boss', 'Review deadline in 3 days']]);
+  });
+  it('sends nothing about finished reviews, or to someone of another organization', async () => {
+    db.tables.profiles.push({ id: 'other', name: 'Other', organization_id: 'bad', role: 'EMPLOYEE', status: 'ACTIVE' });
+    db.tables.performance_reviews = [review('r', 'COMPLETED'), review('r2', 'MANAGER_REVIEWED'),
+      review('r3', 'DRAFT', { employee_id: 'other' }), review('r4', 'SELF_REVIEW_SUBMITTED', { line_manager_id: 'other' })];
+    await run('cron-review-transitions');
+    expect(sent()).toEqual([]);
+  });
+  it('tells the employee when the cycle closed without their self-assessment', async () => {
+    db.tables.review_cycles[0].end_date = '2026-12-28';
+    db.tables.performance_reviews = [review('r', 'DRAFT'), review('r2', 'COMPLETED', { employee_id: 'boss' })];
+    await run('cron-review-transitions');
+    expect(db.tables.review_cycles[0].is_active).toBe(false);
+    expect(sent()).toEqual([['emp', 'Review Cycle Closed']]);
+  });
 });

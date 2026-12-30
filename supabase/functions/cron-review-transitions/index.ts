@@ -40,8 +40,7 @@ Deno.serve(async (req: Request) => {
   const todayStr = new Date().toISOString().slice(0, 10);
   let opened = 0, closed = 0, reminded = 0;
 
-  const { data: authData } = await admin.auth.admin.listUsers();
-  const authMap = new Map(authData?.users?.map((u) => [u.id, u.email]) ?? []);
+  // performance_reviews.employee_id and line_manager_id hold the profile id, not the staff number.
 
   // ── 1. Open cycles that should start ────────────────────────────────────────
   const { data: toOpen } = await admin
@@ -96,11 +95,11 @@ Deno.serve(async (req: Request) => {
       .from('performance_reviews')
       .select('employee_id')
       .eq('cycle_id', cycle.id)
-      .eq('status', 'PENDING');
+      .eq('status', 'DRAFT');
 
     for (const rev of draftReviews ?? []) {
       const { data: empProfile } = await admin
-        .from('profiles').select('id').eq('employee_id', rev.employee_id)
+        .from('profiles').select('id').eq('id', rev.employee_id)
         .eq('organization_id', cycle.organization_id).maybeSingle();
       if (!empProfile) continue;
 
@@ -146,15 +145,15 @@ Deno.serve(async (req: Request) => {
       .eq('review_end_date', targetStr);
 
     for (const cycle of nearDeadlineCycles ?? []) {
-      // Remind employees with PENDING (draft) reviews.
+      // Remind employees with DRAFT reviews.
       const { data: pendingReviews } = await admin
         .from('performance_reviews').select('employee_id')
-        .eq('cycle_id', cycle.id).eq('status', 'PENDING');
+        .eq('cycle_id', cycle.id).eq('status', 'DRAFT');
 
       for (const rev of pendingReviews ?? []) {
         const { data: empProfile } = await admin
           .from('profiles').select('id, name')
-          .eq('employee_id', rev.employee_id).eq('organization_id', cycle.organization_id)
+          .eq('id', rev.employee_id).eq('organization_id', cycle.organization_id)
           .neq('status', 'INACTIVE').maybeSingle();
         if (!empProfile) continue;
 
@@ -170,7 +169,9 @@ Deno.serve(async (req: Request) => {
         });
 
         if (resendKey) {
-          const email = authMap.get(empProfile.id);
+          // One lookup per person: listUsers() returns only the first page of all accounts.
+          const { data: login } = await admin.auth.admin.getUserById(empProfile.id);
+          const email = login?.user?.email;
           if (email) {
             await sendEmail(
               resendKey, email,
@@ -192,7 +193,7 @@ Deno.serve(async (req: Request) => {
       for (const mgr of managerIds) {
         const { data: mgrProfile } = await admin
           .from('profiles').select('id, name')
-          .eq('employee_id', mgr).eq('organization_id', cycle.organization_id).maybeSingle();
+          .eq('id', mgr).eq('organization_id', cycle.organization_id).maybeSingle();
         if (!mgrProfile) continue;
 
         await admin.from('notifications').insert({
