@@ -1,9 +1,12 @@
 // OpenHRApp — Review Cycle Transition Cron
 // Schedule: 0 0 * * * (daily midnight UTC)
 //
-// 1. Opens cycles where start_date <= today and is_active = false → sets is_active = true.
+// Follows the review dates, like src/hooks/review/usePerformanceReview.ts. start_date and end_date are
+// only the period under review. Needs migration 0064 (review_cycles.status).
+//
+// 1. Opens UPCOMING cycles where review_start_date <= today, unless the deadline has passed.
 //    Notifies employees + managers + HR.
-// 2. Closes cycles where end_date < today and is_active = true → sets is_active = false.
+// 2. Closes OPEN cycles where review_end_date < today. Without a deadline, HR closes them.
 //    Notifies relevant parties.
 // 3. Sends deadline reminders (3d, 1d before review_end_date) to employees with DRAFT
 //    reviews and managers with pending reviews.
@@ -43,15 +46,18 @@ Deno.serve(async (req: Request) => {
   // performance_reviews.employee_id and line_manager_id hold the profile id, not the staff number.
 
   // ── 1. Open cycles that should start ────────────────────────────────────────
-  const { data: toOpen } = await admin
+  const { data: toOpen, error: openErr } = await admin
     .from('review_cycles')
-    .select('id, organization_id, name')
-    .eq('is_active', false)
-    .lte('start_date', todayStr)
-    .gte('end_date', todayStr);
+    .select('id, organization_id, name, review_end_date')
+    .eq('status', 'UPCOMING')
+    .lte('review_start_date', todayStr);
+  if (openErr) console.error('[cron-review] Could not load cycles to open:', openErr.message);
 
   for (const cycle of toOpen ?? []) {
-    await admin.from('review_cycles').update({ is_active: true, updated: new Date().toISOString() }).eq('id', cycle.id);
+    if (cycle.review_end_date && cycle.review_end_date < todayStr) continue;
+    const { error } = await admin.from('review_cycles')
+      .update({ status: 'OPEN', is_active: true, updated: new Date().toISOString() }).eq('id', cycle.id);
+    if (error) { console.error(`[cron-review] Could not open cycle ${cycle.id}:`, error.message); continue; }
     opened++;
     console.log(`[cron-review] Opened cycle: ${cycle.name}`);
 
@@ -79,14 +85,17 @@ Deno.serve(async (req: Request) => {
   }
 
   // ── 2. Close cycles that have ended ─────────────────────────────────────────
-  const { data: toClose } = await admin
+  const { data: toClose, error: closeErr } = await admin
     .from('review_cycles')
     .select('id, organization_id, name')
-    .eq('is_active', true)
-    .lt('end_date', todayStr);
+    .eq('status', 'OPEN')
+    .lt('review_end_date', todayStr);
+  if (closeErr) console.error('[cron-review] Could not load cycles to close:', closeErr.message);
 
   for (const cycle of toClose ?? []) {
-    await admin.from('review_cycles').update({ is_active: false, updated: new Date().toISOString() }).eq('id', cycle.id);
+    const { error } = await admin.from('review_cycles')
+      .update({ status: 'CLOSED', is_active: false, updated: new Date().toISOString() }).eq('id', cycle.id);
+    if (error) { console.error(`[cron-review] Could not close cycle ${cycle.id}:`, error.message); continue; }
     closed++;
     console.log(`[cron-review] Closed cycle: ${cycle.name}`);
 
@@ -141,6 +150,7 @@ Deno.serve(async (req: Request) => {
     const { data: nearDeadlineCycles } = await admin
       .from('review_cycles')
       .select('id, organization_id, name')
+      .eq('status', 'OPEN')
       .eq('is_active', true)
       .eq('review_end_date', targetStr);
 

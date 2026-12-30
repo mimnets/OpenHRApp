@@ -393,9 +393,11 @@ const EmployeeReviewModule: React.FC<Props> = ({ user, activeCycle, upcomingCycl
           <p className="text-sm text-blue-600 mt-1">
             Review period: {new Date(upcomingCycle.startDate).toLocaleDateString()} — {new Date(upcomingCycle.endDate).toLocaleDateString()}
           </p>
-          <p className="text-xs text-blue-500 mt-2">
-            Opens on <span className="font-semibold">{new Date(upcomingCycle.reviewStartDate).toLocaleDateString()}</span> — you'll be able to start your self-assessment then.
-          </p>
+          {upcomingCycle.reviewStartDate && (
+            <p className="text-xs text-blue-500 mt-2">
+              Opens on <span className="font-semibold">{new Date(upcomingCycle.reviewStartDate).toLocaleDateString()}</span> — you'll be able to start your self-assessment then.
+            </p>
+          )}
         </div>
       )}
 

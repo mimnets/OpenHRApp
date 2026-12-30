@@ -31,8 +31,8 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => {
       neq: (c: string, v: unknown) => keep(r => r[c] !== v),
       is: (c: string, v: unknown) => keep(r => (r[c] ?? null) === v),
       in: (c: string, v: unknown[]) => keep(r => v.includes(r[c])),
-      lt: (c: string, v: string) => keep(r => r[c] < v),
-      lte: (c: string, v: string) => keep(r => r[c] <= v),
+      lt: (c: string, v: string) => keep(r => r[c] != null && r[c] < v),
+      lte: (c: string, v: string) => keep(r => r[c] != null && r[c] <= v),
       gte: (c: string, v: string) => keep(r => r[c] >= v),
       not: (c: string, op: string, v: string) =>
         keep(r => (op === 'is' ? r[c] != null : !v.includes(`"${r[c]}"`))),
@@ -297,8 +297,8 @@ describe('cron-review-transitions', () => {
       { id: 'emp', name: 'Emp', employee_id: 'EMP-7', organization_id: 'good', role: 'EMPLOYEE', status: 'ACTIVE' },
       { id: 'boss', name: 'Boss', employee_id: 'EMP-1', organization_id: 'good', role: 'MANAGER', status: 'ACTIVE' },
     ];
-    db.tables.review_cycles = [{ id: 'c', organization_id: 'good', name: 'Q4', is_active: true,
-      start_date: '2026-10-01', end_date: '2026-12-31', review_end_date: '2027-01-01' }];
+    db.tables.review_cycles = [{ id: 'c', organization_id: 'good', name: 'Q4', is_active: true, status: 'OPEN',
+      start_date: '2026-10-01', end_date: '2026-12-15', review_start_date: '2026-12-16', review_end_date: '2027-01-01' }];
   });
 
   it('reminds the employee of a draft, in the app and by email', async () => {
@@ -323,10 +323,35 @@ describe('cron-review-transitions', () => {
     expect(sent()).toEqual([]);
   });
   it('tells the employee when the cycle closed without their self-assessment', async () => {
-    db.tables.review_cycles[0].end_date = '2026-12-28';
+    db.tables.review_cycles[0].review_end_date = '2026-12-28';
     db.tables.performance_reviews = [review('r', 'DRAFT'), review('r2', 'COMPLETED', { employee_id: 'boss' })];
     await run('cron-review-transitions');
-    expect(db.tables.review_cycles[0].is_active).toBe(false);
+    expect(db.tables.review_cycles[0]).toMatchObject({ is_active: false, status: 'CLOSED' });
+    await run('cron-review-transitions');
     expect(sent()).toEqual([['emp', 'Review Cycle Closed']]);
+  });
+  it.each([['with a deadline', '2027-01-20'], ['without a deadline', null]])(
+    'opens a cycle once, on its review start date: %s', async (_name, review_end_date) => {
+      Object.assign(db.tables.review_cycles[0], { is_active: false, status: 'UPCOMING', review_start_date: '2026-12-29', review_end_date });
+      await run('cron-review-transitions');
+      await run('cron-review-transitions');
+      expect(db.tables.review_cycles[0]).toMatchObject({ is_active: true, status: 'OPEN' });
+      expect(sent()).toEqual([['emp', 'Performance Review Cycle Open'], ['boss', 'Performance Review Cycle Open']]);
+    });
+  it.each([
+    ['an open cycle after its period, before the deadline', { review_end_date: '2027-01-20' }],
+    ['an open cycle on its deadline', { review_end_date: '2026-12-29' }],
+    ['an open cycle without a deadline', { review_end_date: null }],
+    ['a cycle whose period runs but whose reviews start later', { is_active: false, status: 'UPCOMING', end_date: '2027-02-01', review_start_date: '2027-01-15', review_end_date: '2027-01-30' }],
+    ['a cycle without a review start', { is_active: false, status: 'UPCOMING', review_start_date: null }],
+    ['a cycle whose deadline passed before it opened', { is_active: false, status: 'UPCOMING', review_end_date: '2026-12-28' }],
+    ['a cycle that HR closed early', { is_active: false, status: 'CLOSED', review_end_date: '2027-01-20' }],
+  ])('leaves alone %s', async (_name, change) => {
+    Object.assign(db.tables.review_cycles[0], change);
+    const before = { ...db.tables.review_cycles[0] };
+    db.tables.performance_reviews = [review('r', 'DRAFT')];
+    await run('cron-review-transitions');
+    expect(db.tables.review_cycles[0]).toEqual(before);
+    expect(sent()).toEqual([]);
   });
 });
