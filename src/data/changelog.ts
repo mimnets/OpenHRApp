@@ -19,6 +19,7 @@ export const changelog: ChangelogRelease[] = [
     title: 'Better protection of employee details',
     entries: [
       { type: 'security', description: 'Salary, mobile number, emergency contact and location of an employee are now visible only to that person, Admin and HR. Colleagues still see the directory details.' },
+      { type: 'fix', description: 'Old check-in photos are now fully deleted when their storage time ends.' },
       { type: 'security', description: 'Stronger checks for notifications, announcements, upgrade requests and file storage.' },
       { type: 'fix', description: 'Performance review deadline reminders and the notice about a closed cycle now go to the right employees and managers.' },
       { type: 'fix', description: 'HR can create and edit performance review cycles again. Cycles open and close by their review dates, not by the period under review.' },
