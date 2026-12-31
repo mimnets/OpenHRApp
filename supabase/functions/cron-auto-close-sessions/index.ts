@@ -46,6 +46,20 @@ function toLocalDateStr(date: Date, tz: string): string {
   }
 }
 
+// How far the local clock of the given IANA timezone is ahead of UTC at this moment, in ms.
+function tzOffsetMs(ms: number, tz: string): number {
+  return Date.parse(`${new Date(ms).toLocaleString('en-US', { timeZone: tz })} UTC`) - ms;
+}
+
+// The moment at which local clocks in the given IANA timezone show this date (YYYY-MM-DD) and time
+// (HH:MM or HH:MM:SS), in ms. The offset is worked out twice, for days on which the clocks change.
+function localToUtcMs(date: string, time: string, tz: string): number {
+  const [hh, mm] = time.split(':');
+  const wall = Date.parse(`${date}T${hh.padStart(2, '0')}:${mm.padStart(2, '0')}:00Z`);
+  const guess = wall - tzOffsetMs(wall, tz);
+  return wall - tzOffsetMs(guess, tz);
+}
+
 // Returns true if the local time falls in morning (08:45–09:30) or evening (17:30–19:00) rush.
 function inRushHour(localTimeStr: string): boolean {
   const [hStr, mStr] = localTimeStr.split(':');
@@ -85,7 +99,7 @@ Deno.serve(async (req: Request) => {
   const processOrg = async (orgId: string) => {
     const { data: openSessions, error: sessErr } = await admin
       .from('attendance')
-      .select('id, organization_id, employee_id, employee_name, date, remarks')
+      .select('id, organization_id, employee_id, employee_name, date, check_in, remarks')
       .eq('organization_id', orgId)
       .is('check_out', null)
       .neq('status', 'ABSENT')
@@ -165,19 +179,10 @@ Deno.serve(async (req: Request) => {
     if (!shouldClose) return;
 
     const existingRemarks = session.remarks || '';
-    const checkOutTs = (() => {
-      // Build a timestamptz for autoCloseTime on sessionDate in org timezone.
-      // e.g. "2026-05-14" + "23:59" in "Asia/Dhaka" → UTC timestamp.
-      const [hh, mm] = autoCloseTime.split(':').map(Number);
-      // Parse sessionDate as local noon to get correct calendar date, then override time.
-      const d = new Date(`${sessionDate}T12:00:00Z`);
-      // Use Intl to find UTC offset for this tz at this date.
-      const localMidnight = new Date(`${sessionDate}T${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}:00`);
-      // Simplest safe approach: return ISO string that Supabase will store as UTC.
-      // For accurate tz-aware storage, the cron runs frequently enough that
-      // small offset errors are acceptable (±1 tick of 5 min).
-      return localMidnight.toISOString();
-    })();
+    // The closing time on the day of the session, but never before the check-in.
+    const closeMs = localToUtcMs(sessionDate, autoCloseTime, timezone);
+    const checkInMs = session.check_in ? Date.parse(session.check_in) : NaN;
+    const checkOutTs = new Date(checkInMs > closeMs ? checkInMs : closeMs).toISOString();
 
     const { error: updateErr } = await admin
       .from('attendance')

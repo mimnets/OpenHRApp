@@ -157,6 +157,33 @@ describe('cron-auto-close-sessions', () => {
     expect(closed('good').map(r => r.remarks)[1]).toBe(' [System: Max Time Reached]');
     expect(closed('good')).toHaveLength(2);
   });
+
+  // [name, time zone, closing time, day of the session, check-in, stored check-out]
+  it.each([
+    ['Dhaka', 'Asia/Dhaka', '23:59', '2026-12-28', '2026-12-28T03:00:00+00:00', '2026-12-28T17:59:00.000Z'],
+    ['Los Angeles in winter', 'America/Los_Angeles', '23:59', '2026-12-27', '2026-12-27T17:00:00+00:00', '2026-12-28T07:59:00.000Z'],
+    ['New York in summer', 'America/New_York', '18:00', '2026-07-01', '2026-07-01T13:00:00+00:00', '2026-07-01T22:00:00.000Z'],
+    ['New York, evening after the clocks go forward', 'America/New_York', '23:59', '2026-03-08', '2026-03-08T13:00:00+00:00', '2026-03-09T03:59:00.000Z'],
+    ['New York, just after the clocks go forward', 'America/New_York', '03:30', '2026-03-08', '2026-03-08T05:30:00+00:00', '2026-03-08T07:30:00.000Z'],
+    ['New York, evening after the clocks go back', 'America/New_York', '23:59', '2026-11-01', '2026-11-01T14:00:00+00:00', '2026-11-02T04:59:00.000Z'],
+    ['UTC', 'UTC', '23:59', '2026-12-28', '2026-12-28T09:00:00+00:00', '2026-12-28T23:59:00.000Z'],
+    ['a check-in after the closing time', 'Asia/Dhaka', '18:00', '2026-12-28', '2026-12-28T16:00:00+00:00', '2026-12-28T16:00:00.000Z'],
+    ['no check-in time', 'Asia/Dhaka', '18:00', '2026-12-28', null, '2026-12-28T12:00:00.000Z'],
+  ])('stores the closing time of the organization: %s', async (_name, timezone, autoSessionCloseTime, date, check_in, check_out) => {
+    db.tables.settings[0] = setting('good', 'app_config', { ...config, timezone, autoSessionCloseTime });
+    db.tables.attendance = [open('good', date, { check_in })];
+    await run('cron-auto-close-sessions');
+    expect(db.tables.attendance[0].check_out).toBe(check_out);
+  });
+
+  it('stores the closing time of the shift, which has seconds', async () => {
+    db.tables.settings[0] = setting('good', 'app_config', { ...config, timezone: 'Asia/Dhaka' });
+    db.tables.profiles[0].shift_id = 'shift';
+    db.tables.shifts = [{ id: 'shift', auto_session_close_time: '20:30:00' }];
+    db.tables.attendance = [open('good', '2026-12-28', { check_in: '2026-12-28T03:00:00+00:00' })];
+    await run('cron-auto-close-sessions');
+    expect(db.tables.attendance[0].check_out).toBe('2026-12-28T14:30:00.000Z');
+  });
 });
 
 describe('cron-selfie-storage-cleanup', () => {

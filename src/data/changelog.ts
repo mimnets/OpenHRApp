@@ -15,6 +15,13 @@ export interface ChangelogRelease {
 
 export const changelog: ChangelogRelease[] = [
   {
+    date: '2026-12-31',
+    title: 'Right closing time for forgotten check-outs',
+    entries: [
+      { type: 'fix', description: 'When the system closes a session because the check-out was forgotten, it now saves the closing time in the time zone of the organization. Before, the time was shifted and the working hours were wrong. Sessions that were closed earlier are not changed.' },
+    ],
+  },
+  {
     date: '2026-12-30',
     title: 'Better protection of employee details',
     entries: [
